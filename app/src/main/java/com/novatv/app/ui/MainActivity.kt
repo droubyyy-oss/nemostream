@@ -51,6 +51,7 @@ import com.novatv.app.vpn.VpnQuickConnectDialog
 import com.novatv.app.vpn.VpnStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +63,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
     private var featured: MediaItem? = null
+    /** A new order every time the app is opened or refreshed, the same one while its sources arrive. */
+    private var shuffleSeed = System.nanoTime()
     private var loadJob: Job? = null
     private var appliedTheme: ThemeManager.AppTheme? = null
     private var appliedScale = 0
@@ -455,6 +458,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadHome(forceRefresh: Boolean) {
         if (loadJob?.isActive == true) return
+        if (forceRefresh) { shuffleSeed = System.nanoTime(); featured = null }
         b.refreshProgress.visibility = View.VISIBLE
         b.heroLoading.visibility = View.VISIBLE
         b.tvHomeEmpty.visibility = View.GONE
@@ -481,12 +485,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSections(sections: List<HomeSection>) {
-        val all = sections.flatMap { it.items }
-        val hero = all.firstOrNull { it.featured && it.backdropUrl.isNotBlank() }
-            ?: all.firstOrNull { it.backdropUrl.isNotBlank() }
-            ?: all.firstOrNull { it.imageUrl.isNotBlank() }
-            ?: all.first()
-        showFeatured(hero)
+        val all = sections.flatMap { it.items }.filter { it.type != ContentType.LIVE }
+        // Keep the banner when more sources arrive: the user may be about to open it.
+        if (featured == null || all.none { it.pageUrl == featured?.pageUrl }) {
+            showFeatured(all.filter { it.backdropUrl.isNotBlank() }.ifEmpty { all }.random(Random(shuffleSeed)))
+        }
         renderRows(sections)
     }
 
@@ -499,7 +502,7 @@ class MainActivity : AppCompatActivity() {
 
         val maxRows = if (com.novatv.app.data.PlaylistRepo.isPowerFree(this)) 80 else 24
         for (section in sections.take(maxRows)) {
-            val items = section.items.filter { it.type != ContentType.LIVE }.take(25)
+            val items = section.items.filter { it.type != ContentType.LIVE }.shuffled(Random(shuffleSeed)).take(25)
             if (items.isEmpty()) continue
 
             val header = LinearLayout(this).apply {

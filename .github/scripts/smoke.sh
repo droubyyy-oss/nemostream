@@ -38,6 +38,8 @@ tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 3-
   tap "إضافة مثبّتة" && sleep 4 && shot 4-extensions &&
   tap "مثبّتة" && sleep 2 && shot 5-delete-question &&
   tap_exact "حذف" && sleep 4 && tap "محذوفة" && sleep 1 && shot 6-deleted || OK=0
+adb shell am force-stop $PKG; sleep 2
+adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 7-home-second-start
 adb logcat -d > shots/log.txt
 grep -E ' (Home|Cs3) *:|PowerFree' shots/log.txt | tail -40
 [ -z "$EMPTY" ] || { echo "::error::The home page is empty"; OK=0; }
