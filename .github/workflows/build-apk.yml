@@ -68,11 +68,13 @@ jobs:
           name: ALJOUD-Plus-v${{ steps.ver.outputs.version_name }}-debug-apk
           path: dist/*.apk
 
-  # Opens the app on an emulator. The pictures are in the "screenshots" artifact.
+  # Opens the app on an emulator. The pictures are on the "screenshots" branch.
   try:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -91,8 +93,15 @@ jobs:
           arch: x86_64
           profile: pixel_6
           script: bash .github/scripts/smoke.sh
-      - uses: actions/upload-artifact@v4
+      - name: Publish screenshots
         if: always()
-        with:
-          name: screenshots
-          path: shots
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd shots
+          git init -q -b screenshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -q -m "Screenshots of $GITHUB_SHA"
+          git push --force "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git" screenshots

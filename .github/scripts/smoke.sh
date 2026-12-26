@@ -7,12 +7,13 @@ shot() { adb exec-out screencap -p > "shots/$1.png"; }
 # Scrolls until the text is on the screen and taps it.
 tap() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+    adb shell uiautomator dump /sdcard/ui.xml >> shots/dump.txt 2>&1
     adb pull /sdcard/ui.xml shots/ui.xml >/dev/null
     XY=$(python3 .github/scripts/find_text.py "$1")
     if [ -n "$XY" ]; then adb shell input tap $XY; return 0; fi
     adb shell input swipe 1200 800 1200 350 400; sleep 2
   done
+  shot not-found; adb shell dumpsys activity activities | grep -m3 -i resumed > shots/activity.txt
   echo "::error::Not found: $1"; return 1
 }
 adb install -r dist/*.apk || exit 1
