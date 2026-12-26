@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ALJOUD+</string>
+    <string name="app_name_ar">ALJOUD+</string>
+    <string name="home">الرئيسية</string>
+    <string name="live">البث المباشر</string>
+    <string name="movies">الأفلام</string>
+    <string name="series">المسلسلات</string>
+    <string name="search">بحث</string>
+    <string name="settings">الإعدادات</string>
+    <string name="favorites">المفضلة</string>
+    <string name="play">تشغيل الآن</string>
+    <string name="add_fav">إضافة للمفضلة</string>
+    <string name="back">رجوع</string>
+    <string name="vpn_off">VPN: Off</string>
+    <string name="vpn_on">VPN: متصل</string>
+</resources>

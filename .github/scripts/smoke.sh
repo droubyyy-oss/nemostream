@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Opens the app, Settings, the repos and one repo's extensions on an emulator; fails if the app crashes.
+set -uo pipefail
+PKG=com.droubyyy.aljoudplus
+mkdir -p shots
+shot() { adb exec-out screencap -p > "shots/$1.png"; }
+# Scrolls until the text is on the screen and taps it.
+tap() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+    adb pull /sdcard/ui.xml shots/ui.xml >/dev/null
+    XY=$(python3 .github/scripts/find_text.py "$1")
+    if [ -n "$XY" ]; then adb shell input tap $XY; return 0; fi
+    adb shell input swipe 1200 800 1200 350 400; sleep 2
+  done
+  echo "::error::Not found: $1"; return 1
+}
+adb install -r dist/*.apk || exit 1
+adb root; sleep 5; adb wait-for-device
+adb logcat -c
+adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity
+sleep 60; shot 1-home
+adb shell am start -W -n $PKG/com.novatv.app.ui.SettingsActivity; sleep 4; shot 2-settings
+OK=1
+tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 3-repos &&
+  tap "إضافة مثبّتة" && sleep 4 && shot 4-extensions &&
+  tap "مثبّتة" && sleep 2 && shot 5-delete-question || OK=0
+adb logcat -d > shots/log.txt
+grep -E ' Cs3 *:|PowerFree' shots/log.txt | tail -20
+if grep -A15 'FATAL EXCEPTION' shots/log.txt; then echo "::error::The app crashed"; exit 1; fi
+adb shell pidof $PKG || { echo "::error::The app is not running"; exit 1; }
+[ $OK = 1 ]
