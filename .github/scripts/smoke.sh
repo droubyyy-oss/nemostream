@@ -16,7 +16,9 @@ tap() {
   shot not-found; adb shell dumpsys activity activities | grep -m3 -i resumed > shots/activity.txt
   echo "::error::Not found: $1"; return 1
 }
-adb install -r dist/*.apk || exit 1
+# The emulator's own launcher often hangs; its message would cover the app.
+adb shell settings put global hide_error_dialogs 1
+adb install -r -g dist/*.apk || exit 1
 adb root; sleep 5; adb wait-for-device
 adb logcat -c
 adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity
@@ -29,5 +31,6 @@ tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 3-
 adb logcat -d > shots/log.txt
 grep -E ' Cs3 *:|PowerFree' shots/log.txt | tail -20
 if grep -A15 'FATAL EXCEPTION' shots/log.txt; then echo "::error::The app crashed"; exit 1; fi
+if grep "ANR in $PKG" shots/log.txt; then echo "::error::The app stopped responding"; exit 1; fi
 adb shell pidof $PKG || { echo "::error::The app is not running"; exit 1; }
 [ $OK = 1 ]
