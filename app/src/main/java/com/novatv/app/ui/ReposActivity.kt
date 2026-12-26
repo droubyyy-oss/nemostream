@@ -3,6 +3,7 @@ package com.novatv.app.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
@@ -44,6 +45,7 @@ class ReposActivity : AppCompatActivity() {
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.btnBackSettings.setOnClickListener { finish() }
+        binding.tvDeviceInfo.visibility = View.GONE
         binding.tvSettingsTitle.text = link?.let { Cs3Extensions.repoName(it) } ?: "المستودعات (Repositories)"
         binding.tvSettingsSubtitle.text =
             if (link == null) "اختر مستودعًا لعرض إضافاته، أو أضف رابطك الخاص"

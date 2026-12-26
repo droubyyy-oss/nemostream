@@ -460,6 +460,7 @@ class MainActivity : AppCompatActivity() {
         b.tvHomeEmpty.visibility = View.GONE
         loadJob = lifecycleScope.launch {
             if (forceRefresh) runCatching { LiveTvProvider.loadCategories(forceRefresh = true) }
+            if (!forceRefresh) runCatching { Repo.builtInSections() }.getOrDefault(emptyList()).let { if (it.isNotEmpty()) showSections(it) }
             val sections = runCatching { Repo.homeSections(forceRefresh) }
                 .onFailure { android.util.Log.w("Home", "load", it) }.getOrDefault(emptyList())
                 .filter { sec -> sec.items.any { it.type != ContentType.LIVE } }
@@ -472,17 +473,21 @@ class MainActivity : AppCompatActivity() {
                 if (forceRefresh) Toast.makeText(this@MainActivity, "تعذر الوصول للمصادر — جرّب تفعيل VPN", Toast.LENGTH_LONG).show()
                 return@launch
             }
-            val all = sections.flatMap { it.items }
-            val hero = all.firstOrNull { it.featured && it.backdropUrl.isNotBlank() }
-                ?: all.firstOrNull { it.backdropUrl.isNotBlank() }
-                ?: all.firstOrNull { it.imageUrl.isNotBlank() }
-                ?: all.first()
-            showFeatured(hero)
-            renderRows(sections)
+            showSections(sections)
             if (forceRefresh) {
-                Toast.makeText(this@MainActivity, "تم تحديث المصادر (${all.size} عنصر)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "تم تحديث المصادر (${sections.sumOf { it.items.size }} عنصر)", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun showSections(sections: List<HomeSection>) {
+        val all = sections.flatMap { it.items }
+        val hero = all.firstOrNull { it.featured && it.backdropUrl.isNotBlank() }
+            ?: all.firstOrNull { it.backdropUrl.isNotBlank() }
+            ?: all.firstOrNull { it.imageUrl.isNotBlank() }
+            ?: all.first()
+        showFeatured(hero)
+        renderRows(sections)
     }
 
     private fun renderRows(sections: List<HomeSection>) {

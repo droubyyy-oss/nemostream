@@ -64,6 +64,10 @@ object Repo {
 
     private val loadLock = Mutex()
 
+    /** What the app already has on the device: shown at once, while the slower sources are still loading. */
+    suspend fun builtInSections(): List<HomeSection> =
+        if (powerFree) familyFiltered(PowerFreeProvider.getHomeSections().filter { it.items.isNotEmpty() }) else emptyList()
+
     /**
      * One shared load: if the home page is still loading when Movies / Series is opened,
      * that screen waits for the same load instead of starting a second one.
@@ -81,9 +85,12 @@ object Repo {
                     .onFailure { Log.w("Home", "links", it) } // also starts the extensions
                 Cs3Extensions.awaitReady(20_000)
             }
+            // Read before the websites start: on a slow device they take all its time, and with
+            // the same time limit even the list that is already in memory would be lost.
+            val builtIn = if (powerFree) runCatching { PowerFreeProvider.getHomeSections() }.getOrDefault(emptyList()) else emptyList()
             val sections = coroutineScope {
                 val vod = providers.map { p ->
-                    async { load(p.name) { p.getHomeSections() } }
+                    async { if (p === PowerFreeProvider) builtIn else load(p.name) { p.getHomeSections() } }
                 }
                 val live = async { load("live") { LiveTvProvider.sections() } }
                 val vodLists = vod.awaitAll()
