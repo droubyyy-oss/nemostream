@@ -87,6 +87,7 @@ dependencies {
     implementation("com.github.recloudstream.cloudstream:library:v4.9.1") {
         exclude(group = "org.json", module = "json") // part of Android
     }
+    compileOnly("com.fasterxml.jackson.core:jackson-databind:2.13.1") // comes with the library above, but hidden from this code
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.3") // same version and spelling as in the library above: Linux tells capitals apart
 
     implementation("androidx.core:core-ktx:1.13.1")

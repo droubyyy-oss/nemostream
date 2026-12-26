@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Same look as Settings. Without a link: the repos. With one: the extensions of that repo.
- * Extensions install by themselves; one the user deletes stays deleted until it is installed again here.
+ * Extensions install by themselves; one the user deletes or switches off stays so until it is started again here.
  */
 class ReposActivity : AppCompatActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -37,6 +37,7 @@ class ReposActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var adapter: SettingsAdapter
     private var rows: List<SettingRow> = emptyList()
+    @Volatile private var states: Map<String, Cs3Extensions.Info> = emptyMap()
     private val link: String? by lazy { intent.getStringExtra(LINK) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +50,7 @@ class ReposActivity : AppCompatActivity() {
         binding.tvSettingsTitle.text = link?.let { Cs3Extensions.repoName(it) } ?: "المستودعات (Repositories)"
         binding.tvSettingsSubtitle.text =
             if (link == null) "اختر مستودعًا لعرض إضافاته، أو أضف رابطك الخاص"
-            else "تتثبت الإضافات تلقائيًا • اضغط على أي إضافة لحذفها"
+            else "تتثبت الإضافات تلقائيًا • اضغط على أي إضافة لتعطيلها أو تفعيلها أو حذفها"
         adapter = SettingsAdapter(emptyList()) { onRowClicked(it) }
         binding.rvSettings.layoutManager = GridLayoutManager(this, 2)
         binding.rvSettings.adapter = adapter
@@ -83,37 +84,45 @@ class ReposActivity : AppCompatActivity() {
             SettingRow(ADD, "إضافة Repository جديد", "الصق رابط repo.json أو catalog.json أو M3U",
                 R.drawable.ic_customize, "جديد +", true)
         ) + PowerFreeLinks.all(this).map { url ->
+            val on = PowerFreeLinks.isEnabled(this, url)
             val name = Cs3Extensions.repoName(url)
             val own = url in added
+            val origin = if (own) "رابط خاص" else "جاهز مع التطبيق"
             if (name != null) {
                 val list = Cs3Extensions.extensions(url)
-                val on = list.count { it.state == Cs3Extensions.State.INSTALLED }
-                SettingRow(url, name, (if (own) "رابط خاص" else "مفعّل تلقائيًا") + " • $on من ${list.size} إضافة مثبّتة",
-                    R.drawable.ic_nav_sources, "فتح", true)
+                val running = list.count { it.state == Cs3Extensions.State.INSTALLED }
+                SettingRow(url, name, "$origin • $running من ${list.size} إضافة شغّالة • اضغط لفتحه",
+                    R.drawable.ic_nav_sources, if (on) ON else OFF, on)
             } else {
                 SettingRow(url, if (url.startsWith(PowerFreeLinks.CLOUD)) "كتالوج Internet Archive" else "قائمة محتوى",
-                    if (own) url else "مفعّل تلقائيًا • أفلام ملكية عامة",
-                    R.drawable.ic_playlist, if (own) "حذف" else "مفعّل", !own, clickable = own)
+                    if (own) url else "$origin • اضغط للتفعيل أو التعطيل",
+                    R.drawable.ic_playlist, if (on) ON else OFF, on)
             }
         }
     }
 
     private fun extensionRows(repo: String): List<SettingRow> {
-        val delete = if (repo in PowerFreeLinks.added(this)) listOf(
+        val on = PowerFreeLinks.isEnabled(this, repo)
+        val top = mutableListOf(
+            SettingRow(TOGGLE_REPO, "تشغيل الـ Repository", if (on) "اضغط لتعطيله مع كل إضافاته" else "معطّل مع كل إضافاته • اضغط لتفعيله",
+                R.drawable.ic_settings, if (on) ON else OFF, on)
+        )
+        if (repo in PowerFreeLinks.added(this)) top +=
             SettingRow(DELETE_REPO, "حذف الـ Repository", "يحذف الرابط وكل إضافاته", R.drawable.ic_nav_trash, "حذف", false)
-        ) else emptyList()
-        return delete + Cs3Extensions.extensions(repo).map { e ->
+        states = Cs3Extensions.extensions(repo).associateBy { it.url }
+        return top + states.values.map { e ->
             val (badge, note) = when (e.state) {
-                Cs3Extensions.State.INSTALLED -> "مثبّتة" to ""
+                Cs3Extensions.State.INSTALLED -> "مفعّلة" to ""
                 Cs3Extensions.State.INSTALLING -> "جاري التثبيت" to ""
-                Cs3Extensions.State.REMOVED -> "محذوفة" to "اضغط لإعادة تثبيتها"
-                Cs3Extensions.State.DUPLICATE -> "مكررة" to "مثبّتة من مستودع آخر"
+                Cs3Extensions.State.DISABLED -> "معطّلة" to ""
+                Cs3Extensions.State.REMOVED -> "محذوفة" to "اضغط لتثبيتها من جديد"
+                Cs3Extensions.State.DUPLICATE -> "مكررة" to "شغّالة من مستودع آخر"
                 Cs3Extensions.State.DOWN -> "متوقفة" to "أوقفها صاحبها"
-                Cs3Extensions.State.FAILED -> "لا تعمل" to "غير متوافقة مع هذا التطبيق أو تعذّر تحميلها"
+                Cs3Extensions.State.FAILED -> "لا تعمل" to e.problem.ifBlank { "سبب غير معروف" }
             }
             SettingRow(e.url, e.name, note.ifBlank { e.description }.ifBlank { "إضافة محتوى" },
                 R.drawable.ic_nav_sources, badge, e.state == Cs3Extensions.State.INSTALLED,
-                clickable = e.state != Cs3Extensions.State.DOWN)
+                clickable = on && e.state != Cs3Extensions.State.DOWN)
         }
     }
 
@@ -122,23 +131,61 @@ class ReposActivity : AppCompatActivity() {
         when {
             row.id == ADD -> PlaylistUi.addRepo(this, lifecycleScope) { startExtensions() }
             row.id == DELETE_REPO && repo != null -> deleteLink(repo) { finish() }
+            row.id == TOGGLE_REPO && repo != null -> toggleLink(repo)
             repo == null && Cs3Extensions.repoName(row.id) != null ->
                 startActivity(Intent(this, ReposActivity::class.java).putExtra(LINK, row.id))
-            repo == null -> deleteLink(row.id) {}
-            row.badgeText == "محذوفة" -> lifecycleScope.launch {
-                Toast.makeText(this@ReposActivity, "جاري تثبيت ${row.title}...", Toast.LENGTH_SHORT).show()
-                withContext(Dispatchers.IO) { Cs3Extensions.restore(repo, row.id) }
-                Repo.changedByUser = true
-                refresh()
+            repo == null && row.id !in PowerFreeLinks.added(this) -> toggleLink(row.id)
+            repo == null -> AjDialog.menu(this, row.title,
+                listOf(if (PowerFreeLinks.isEnabled(this, row.id)) "تعطيل" else "تفعيل", "حذف الرابط"), row.iconRes) {
+                if (it == 0) toggleLink(row.id) else deleteLink(row.id) {}
             }
-            else -> AjDialog.confirm(this, "حذف الإضافة", "حذف \"${row.title}\"؟ لن تتثبت من جديد إلا إذا أعدت تثبيتها من هنا.", "حذف", {
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { Cs3Extensions.remove(repo, row.id) }
-                    Repo.changedByUser = true
-                    refresh()
-                }
-            }, R.drawable.ic_nav_trash)
+            else -> states[row.id]?.let { extensionMenu(repo, it) }
         }
+    }
+
+    private fun extensionMenu(repo: String, e: Cs3Extensions.Info) {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        val start = { change { Cs3Extensions.enable(repo, e.url) } }
+        when (e.state) {
+            Cs3Extensions.State.REMOVED -> actions += "تثبيت من جديد" to start
+            Cs3Extensions.State.DISABLED -> actions += "تفعيل" to start
+            Cs3Extensions.State.FAILED -> actions += "إعادة المحاولة — ${e.problem}" to start
+            else -> {}
+        }
+        if (e.hasSettings) actions += "إعدادات الإضافة" to { openSettings(e) }
+        if (e.state != Cs3Extensions.State.REMOVED) {
+            if (e.state != Cs3Extensions.State.DISABLED) actions += "تعطيل — تبقى مثبّتة لكن لا تعمل" to { change { Cs3Extensions.disable(repo, e.url) } }
+            actions += "حذف — لا تتثبت تلقائيًا بعدها" to { change { Cs3Extensions.remove(repo, e.url) } }
+        }
+        AjDialog.menu(this, e.name, actions.map { it.first }, R.drawable.ic_nav_sources) { actions[it].second() }
+    }
+
+    private fun openSettings(e: Cs3Extensions.Info) {
+        // Written by the extension's author: it may need parts of CloudStream that are not here.
+        try { Cs3Extensions.openSettings(e.url, this) } catch (t: Throwable) {
+            Toast.makeText(this, "تعذّر فتح إعدادات هذه الإضافة", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Applies a choice in the background and shows the result. */
+    private fun change(action: suspend () -> Unit) {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { action() }
+            Repo.changedByUser = true
+            refresh()
+        }
+    }
+
+    private fun toggleLink(url: String) {
+        val on = !PowerFreeLinks.isEnabled(this, url)
+        PowerFreeLinks.setEnabled(this, url, on)
+        change {
+            if (!on) Cs3Extensions.stopRepository(url)
+            PowerFreeProvider.linksChanged()
+            Repo.clearCache()
+            LiveTvProvider.clearCache()
+        }
+        if (on) startExtensions()
     }
 
     private fun deleteLink(url: String, onDone: () -> Unit) {
@@ -160,5 +207,8 @@ class ReposActivity : AppCompatActivity() {
         const val LINK = "link"
         const val ADD = "add"
         const val DELETE_REPO = "delete_repo"
+        const val TOGGLE_REPO = "toggle_repo"
+        const val ON = "مفعّل"
+        const val OFF = "معطّل"
     }
 }

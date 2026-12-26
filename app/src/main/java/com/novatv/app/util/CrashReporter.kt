@@ -24,6 +24,8 @@ object CrashReporter {
                 app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
                     .edit().putString(KEY, "Thread: ${thread.name}\n$trace").commit()
             }
+            // Otherwise the app would close again at every start.
+            runCatching { com.novatv.app.data.source.Cs3Extensions.disableAfterCrash(error) }
             previous?.uncaughtException(thread, error)
         }
     }

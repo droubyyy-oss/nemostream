@@ -69,7 +69,7 @@ object PowerFreeProvider : ContentProvider {
             val fresh = System.currentTimeMillis() - downloadedAt < JUST_LOADED_MS
             memory?.let { if (!forceRefresh || fresh) return@withLock it }
             val loaded = coroutineScope {
-                PowerFreeLinks.all(NovaApp.instance)
+                PowerFreeLinks.enabled(NovaApp.instance)
                     .map { link -> async { loadLink(link, forceRefresh) } }
                     .awaitAll()
             }.flatten().distinctBy { it.pageUrl }

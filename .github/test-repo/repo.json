@@ -1,0 +1,8 @@
+{
+ "name": "Test repo",
+ "description": "Used by the emulator check",
+ "manifestVersion": 1,
+ "pluginLists": [
+  "https://raw.githubusercontent.com/droubyyy-oss/nemostream/main/.github/test-repo/plugins.json"
+ ]
+}

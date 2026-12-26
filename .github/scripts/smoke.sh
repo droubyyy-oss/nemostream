@@ -34,14 +34,21 @@ adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml shots/ui.xml
 EMPTY=$(python3 .github/scripts/find_text.py "لا يوجد محتوى")$(python3 .github/scripts/find_text.py "جاري تجهيز المحتوى")
 adb shell am start -W -n $PKG/com.novatv.app.ui.SettingsActivity; sleep 4; shot 2-settings
 OK=1
+TEST=https://raw.githubusercontent.com/droubyyy-oss/nemostream/main/.github/test-repo/repo.json
 tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 3-repos &&
-  tap "إضافة مثبّتة" && sleep 4 && shot 4-extensions &&
-  tap "مثبّتة" && sleep 2 && shot 5-delete-question &&
-  tap_exact "حذف" && sleep 4 && tap "محذوفة" && sleep 1 && shot 6-deleted || OK=0
+  tap "إضافة Repository جديد" && sleep 2 && adb shell input text "$TEST" && sleep 1 && adb shell input keyevent BACK && sleep 2 &&
+  shot 4-add-repo && tap_exact "إضافة" && sleep 20 && shot 5-repo-added &&
+  tap "Test repo" && sleep 5 && shot 6-extensions &&
+  tap "Arte" && sleep 2 && shot 7-extension-menu && tap_exact "تعطيل" && sleep 4 && shot 8-extension-off && tap "معطّلة" && sleep 2 &&
+  tap_exact "تفعيل" && sleep 5 && tap "Arte" && sleep 2 && tap_exact "حذف" && sleep 4 && tap "محذوفة" && sleep 2 &&
+  tap_exact "تثبيت من جديد" && sleep 8 && shot 9-extension-back &&
+  adb shell input swipe 1200 400 1200 1000 200 && sleep 1 && tap "تشغيل الـ Repository" && sleep 4 && shot 10-repo-off &&
+  tap "تشغيل الـ Repository" && sleep 8 && shot 11-repo-on || OK=0
+[ $OK = 1 ] || shot failed-step
 adb shell am force-stop $PKG; sleep 2
-adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 7-home-second-start
+adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 12-home-second-start
 adb logcat -d > shots/log.txt
-grep -E ' (Home|Cs3) *:|PowerFree' shots/log.txt | tail -40
+grep -E ' (Home|Cs3) *:|PowerFree' shots/log.txt | tail -60
 [ -z "$EMPTY" ] || { echo "::error::The home page is empty"; OK=0; }
 if grep -A15 'FATAL EXCEPTION' shots/log.txt; then echo "::error::The app crashed"; exit 1; fi
 if grep "ANR in $PKG" shots/log.txt; then echo "::error::The app stopped responding"; exit 1; fi

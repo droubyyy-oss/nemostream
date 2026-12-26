@@ -1,0 +1,122 @@
+[
+ {
+  "url": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/builds/Arte.cs3",
+  "status": 1,
+  "version": 4,
+  "name": "Arte",
+  "internalName": "Arte",
+  "authors": [
+   "doGior"
+  ],
+  "description": "Magazine shows, concerts, documentaries, and more: the European culture channel's programmes available to stream free of charge on arte.tv",
+  "fileSize": 36303,
+  "repositoryUrl": "https://github.com/doGior/doGiorsHadEnough",
+  "language": "en",
+  "tvTypes": [
+   "Documentary"
+  ],
+  "iconUrl": "https://static-cdn.arte.tv/replay/favicons/favicon-194x194.png",
+  "apiVersion": 1
+ },
+ {
+  "url": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/builds/IPTV.cs3",
+  "status": 1,
+  "version": 1,
+  "name": "IPTV",
+  "internalName": "IPTV",
+  "authors": [
+   "anhdaden",
+   "dogior"
+  ],
+  "description": "General IPTV player. Add a list in the settings and you'll see it in the plugins list in the home",
+  "fileSize": 40065,
+  "repositoryUrl": "https://github.com/doGior/doGiorsHadEnough",
+  "tvTypes": [
+   "Live"
+  ],
+  "iconUrl": "https://www.shutterstock.com/image-vector/iptv-vector-line-icon-ip-260nw-1841427610.jpg",
+  "apiVersion": 1
+ },
+ {
+  "url": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/builds/Nebula.cs3",
+  "status": 1,
+  "version": 1,
+  "name": "Nebula",
+  "internalName": "Nebula",
+  "authors": [
+   "doGior"
+  ],
+  "description": "Plugin to watch the free videos and ONLY THE FREE VIDEOS from nebula.tv",
+  "fileSize": 24084,
+  "repositoryUrl": "https://github.com/doGior/doGiorsHadEnough",
+  "language": "en",
+  "tvTypes": [
+   "Others"
+  ],
+  "iconUrl": "https://nebula.tv/apple-touch-icon.png",
+  "apiVersion": 1
+ },
+ {
+  "url": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/builds/SimklProvider.cs3",
+  "status": 1,
+  "version": 2,
+  "name": "SimklProvider",
+  "internalName": "SimklProvider",
+  "authors": [
+   "doGior"
+  ],
+  "description": "No Streaming. This is just to open the info page of a show from the simkl library",
+  "fileSize": 11786,
+  "repositoryUrl": "https://github.com/doGior/doGiorsHadEnough",
+  "language": "en",
+  "tvTypes": [
+   "AnimeMovie",
+   "Anime",
+   "OVA",
+   "TvSeries",
+   "Movie",
+   "Documentary",
+   "Cartoon"
+  ],
+  "iconUrl": "https://eu.simkl.in/img_favicon/v2/favicon-192x192.png",
+  "apiVersion": 1
+ },
+ {
+  "url": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/builds/TV.cs3",
+  "status": 1,
+  "version": 3,
+  "name": "TV",
+  "internalName": "TV",
+  "authors": [
+   "Gian-Fr",
+   "Adippe",
+   "doGior"
+  ],
+  "description": "Live streams from the Free TV github repository. Forked from the Free-TV plugin in the ItalianProvider repo",
+  "fileSize": 29249,
+  "repositoryUrl": "https://github.com/doGior/doGiorsHadEnough",
+  "tvTypes": [
+   "Live"
+  ],
+  "iconUrl": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/refs/heads/master/TV/television.png",
+  "apiVersion": 1
+ },
+ {
+  "url": "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/builds/YouTube.cs3",
+  "status": 1,
+  "version": 15,
+  "name": "YouTube",
+  "internalName": "YouTube",
+  "authors": [
+   "doGior"
+  ],
+  "description": "Videos, playlists and channels from YouTube",
+  "fileSize": 45230,
+  "repositoryUrl": "https://github.com/doGior/doGiorsHadEnough",
+  "tvTypes": [
+   "Others"
+  ],
+  "iconUrl": "https://www.youtube.com/s/desktop/711fd789/img/logos/favicon_144x144.png",
+  "apiVersion": 1
+ }
+]

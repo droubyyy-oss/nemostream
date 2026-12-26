@@ -6,8 +6,12 @@ import android.content.res.Resources
 import android.util.Log
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.plugins.PluginData
+import com.lagradost.cloudstream3.plugins.PluginManager
+import com.lagradost.cloudstream3.utils.extractorApis
 import com.novatv.app.NovaApp
 import com.novatv.app.data.AppConfig
 import com.novatv.app.data.PowerFreeLinks
@@ -51,10 +55,10 @@ object Cs3Extensions {
 
     private class Entry(val name: String, val version: Int, val url: String, val hash: String)
 
-    enum class State { INSTALLED, INSTALLING, REMOVED, DUPLICATE, DOWN, FAILED }
+    enum class State { INSTALLED, INSTALLING, DISABLED, REMOVED, DUPLICATE, DOWN, FAILED }
 
     /** One extension of a repo, as shown in Settings. */
-    class Info(val name: String, val description: String, val url: String, val state: State)
+    class Info(val name: String, val description: String, val url: String, val state: State, val problem: String, val hasSettings: Boolean)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -84,6 +88,18 @@ object Cs3Extensions {
     /** Deleted by the user: never installed again unless the user asks. */
     private fun isRemoved(url: String) = removedPrefs.contains(url)
 
+    private val disabledPrefs by lazy { NovaApp.instance.getSharedPreferences("aljoud_disabled_extensions", Context.MODE_PRIVATE) }
+
+    /** Switched off by the user, or after it closed the app: stays on the device but does not run. */
+    private fun isDisabled(url: String) = disabledPrefs.contains(url)
+
+    /** Names and lists of the repos, so one that is switched off can still be shown. */
+    private val repoPrefs by lazy { NovaApp.instance.getSharedPreferences("aljoud_repos", Context.MODE_PRIVATE) }
+
+    /** Address of the extension file -> the running extension. */
+    private val plugins = ConcurrentHashMap<String, BasePlugin>()
+    @Volatile private var starting: String? = null
+
     private val folder by lazy {
         File(NovaApp.instance.filesDir, "extensions").apply {
             mkdirs()
@@ -100,19 +116,14 @@ object Cs3Extensions {
         return "watchparty" in s
     }
 
-    private val appOnlyRefs = listOf(
-        "Lcom/lagradost/cloudstream3/MainActivity;",
-        "com.lagradost.cloudstream3.MainActivity"
-    )
-
     private val client by lazy {
         Http.client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
     }
 
     /** Starts loading the extensions of a repo.json without making the caller wait. */
     fun addRepository(link: String, repo: JSONObject) {
-        // A download that ends after the user deleted the link must not bring it back.
-        if (link !in PowerFreeLinks.all(NovaApp.instance)) return
+        // A download that ends after the user deleted or disabled the link must not bring it back.
+        if (link !in PowerFreeLinks.enabled(NovaApp.instance)) return
         repoNames[link] = repo.optString("name").ifBlank { "CloudStream" }
         jobs.compute(link) { _, old ->
             if (old != null) old
@@ -120,6 +131,7 @@ object Cs3Extensions {
                 val lists = repo.optJSONArray("pluginLists") ?: return@launch
                 val urls = (0 until lists.length()).map { lists.optString(it) }.filter { it.startsWith("http") }
                 repoLists[link] = urls
+                repoPrefs.edit().putString("name:$link", repoNames[link]).putString("lists:$link", urls.joinToString("\n")).apply()
                 val saved = urls.associateWith { url -> runCatching { listFile(url).readText() }.getOrDefault("") }
                 val known = saved.values.flatMap { read(it) }
                 install(link, known)
@@ -136,35 +148,60 @@ object Cs3Extensions {
         withTimeoutOrNull(timeoutMs) { jobs.values.toList().joinAll() }
     }
 
-    /** Stops the extensions of a deleted link, except those another link also offers. */
-    fun removeRepository(link: String) {
+    private fun listsOf(link: String): List<String> =
+        repoLists[link] ?: repoPrefs.getString("lists:$link", null)?.split("\n")?.filter { it.isNotBlank() }.orEmpty()
+
+    /** Stops the extensions of a link the user switched off, except those another link also offers. */
+    fun stopRepository(link: String, deleteFiles: Boolean = false) {
+        val gone = entriesOf(listsOf(link))
         jobs.remove(link)?.cancel()
-        repoNames.remove(link)
-        val gone = entriesOf(repoLists.remove(link).orEmpty())
+        repoLists.remove(link)
         val kept = entriesOf(repoLists.values.flatten()).map { it.url }.toSet()
-        gone.filter { it.url !in kept }.forEach { stop(it) }
+        gone.filter { it.url !in kept }.forEach { stop(it, deleteFiles) }
+        Repo.clearCache()
+    }
+
+    /** Forgets a deleted link, with its extensions and what the user chose for them. */
+    fun removeRepository(link: String) {
+        val urls = entriesOf(listsOf(link)).map { it.url }
+        stopRepository(link, deleteFiles = true)
+        repoNames.remove(link)
+        repoPrefs.edit().remove("name:$link").remove("lists:$link").apply()
+        val kept = PowerFreeLinks.all(NovaApp.instance).filter { it != link }.flatMap { entriesOf(listsOf(it)) }.map { it.url }.toSet()
+        removedPrefs.edit().apply { (urls - kept).forEach { remove(it) } }.apply()
+        disabledPrefs.edit().apply { (urls - kept).forEach { remove(it) } }.apply()
     }
 
     private fun entriesOf(lists: List<String>) =
         lists.flatMap { read(runCatching { listFile(it).readText() }.getOrDefault("")) }
 
-    private fun stop(e: Entry) {
+    private fun stop(e: Entry, deleteFiles: Boolean) {
         loaded.remove(e.url)
         skipped.remove(e.url)
         running.remove(e.hash)
+        plugins.remove(e.url)?.let { unregister(it) }
+        PluginManager.installed.remove(e.url)
+        if (!deleteFiles) return
         val safe = safeName(e)
         folder.listFiles { f -> f.name.startsWith("$safe-") }?.forEach { it.delete() }
     }
 
+    /** Takes back everything the extension added, as CloudStream does, so it can be started again. */
+    private fun unregister(plugin: BasePlugin) {
+        runCatching { plugin.beforeUnload() }
+        APIHolder.allProviders.withLock { APIHolder.allProviders.removeAll { it.sourcePlugin == plugin.filename } }
+        extractorApis.withLock { extractorApis.removeAll { it.sourcePlugin == plugin.filename } }
+    }
+
     // ---------------------------------------------------------------- for the settings screens
 
-    /** Null when the link is not a repo.json, or has not been read yet. */
-    fun repoName(link: String): String? = repoNames[link]
+    /** Null when the link is not a repo.json, or was never read. */
+    fun repoName(link: String): String? = repoNames[link] ?: repoPrefs.getString("name:$link", null)
 
     /** Every extension the repo lists, with what happened to it. Reads files: not for the main thread. */
     fun extensions(link: String): List<Info> {
         val busy = jobs[link]?.isActive == true
-        return repoLists[link].orEmpty().flatMap { list ->
+        return listsOf(link).flatMap { list ->
             val arr = runCatching { JSONArray(listFile(list).readText().trimStart('\uFEFF')) }.getOrNull() ?: JSONArray()
             (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.mapNotNull { o ->
                 val url = o.optString("url")
@@ -172,29 +209,57 @@ object Cs3Extensions {
                 if (name.isBlank() || url.isBlank()) return@mapNotNull null
                 val state = when {
                     isRemoved(url) -> State.REMOVED
+                    isDisabled(url) -> State.DISABLED
                     loaded.containsKey(url) -> State.INSTALLED
                     o.optInt("status", 1) == 0 -> State.DOWN
                     skipped.containsKey(url) -> State.FAILED
                     o.optString("fileHash").let { it.isNotBlank() && it in running } -> State.DUPLICATE
                     busy -> State.INSTALLING
-                    else -> State.FAILED
+                    else -> State.DISABLED // the whole repo is off
                 }
-                Info(name, if (o.isNull("description")) "" else o.optString("description"), url, state)
+                Info(name, if (o.isNull("description")) "" else o.optString("description"), url, state,
+                    skipped[url].orEmpty(), (plugins[url] as? Plugin)?.openSettings != null)
             }
         }.distinctBy { it.url }
     }
 
+    private fun entry(link: String, url: String) = entriesOf(listsOf(link)).firstOrNull { it.url == url }
+
     /** Deletes one extension for good. */
     fun remove(link: String, url: String) {
         removedPrefs.edit().putBoolean(url, true).apply()
-        entriesOf(repoLists[link].orEmpty()).firstOrNull { it.url == url }?.let { stop(it) }
+        entry(link, url)?.let { stop(it, deleteFiles = true) }
         Repo.clearCache()
     }
 
-    /** Brings back an extension the user deleted. */
-    suspend fun restore(link: String, url: String) {
+    /** Switches one extension off; its file stays. */
+    fun disable(link: String, url: String) {
+        disabledPrefs.edit().putBoolean(url, true).apply()
+        entry(link, url)?.let { stop(it, deleteFiles = false) }
+        Repo.clearCache()
+    }
+
+    /** Starts an extension that was deleted, switched off, or did not work. */
+    suspend fun enable(link: String, url: String) {
         removedPrefs.edit().remove(url).apply()
-        install(link, entriesOf(repoLists[link].orEmpty()).filter { it.url == url })
+        disabledPrefs.edit().remove(url).apply()
+        entry(link, url)?.let { install(link, listOf(it)) }
+        Repo.clearCache()
+    }
+
+    /** Opens the extension's own settings, on the screen given. */
+    fun openSettings(url: String, screen: Context) {
+        (plugins[url] as? Plugin)?.openSettings?.invoke(screen)
+    }
+
+    /** Called while the app is closing because of [error]: the extension that caused it does not run again by itself. */
+    fun disableAfterCrash(error: Throwable) {
+        val classes = generateSequence(error) { it.cause }.take(5).flatMap { it.stackTrace.asSequence() }.map { it.className }.toSet()
+        val guilty = plugins.entries.firstOrNull { (_, plugin) ->
+            val loader = plugin.javaClass.classLoader
+            classes.any { name -> runCatching { Class.forName(name, false, loader).classLoader === loader }.getOrDefault(false) }
+        }?.key ?: return
+        disabledPrefs.edit().putBoolean(guilty, true).commit()
     }
 
     private fun listFile(url: String) = File(folder, "list-${url.hashCode()}.json")
@@ -232,7 +297,7 @@ object Cs3Extensions {
     private suspend fun install(link: String, entries: List<Entry>) {
         val limit = Semaphore(10)
         val files = coroutineScope {
-            entries.filterNot { isRemoved(it.url) }.distinctBy { it.hash.ifBlank { it.url } }.map { e ->
+            entries.filterNot { isRemoved(it.url) || isDisabled(it.url) }.distinctBy { it.hash.ifBlank { it.url } }.map { e ->
                 async {
                     limit.withPermit {
                         e to runCatching { fileOf(e) }.onFailure { skip(e, it) }.getOrNull()
@@ -245,28 +310,33 @@ object Cs3Extensions {
             var lastNotify = 0L
             for ((e, file) in files) {
                 if (file == null || loaded.containsKey(e.url)) continue
-                // Deleted while it was downloading.
-                if (isRemoved(e.url) || !jobs.containsKey(link)) continue
+                // Deleted or switched off while it was downloading.
+                if (isRemoved(e.url) || isDisabled(e.url) || !jobs.containsKey(link)) continue
                 // The very same file from another link would only show everything twice.
                 if (e.hash.isNotBlank() && !running.add(e.hash)) continue
                 try {
-                    val sources = start(file).map { Cs3Provider(it, nameFor(e, it.name)) }
-                    if (sources.isEmpty()) {
-                        skip(e, IllegalStateException("it adds no source of its own"))
-                    } else {
-                        loaded[e.url] = sources
-                        skipped.remove(e.url)
-                        addedAny = true
-                        // Drop the cached partial home list as sources arrive so the UI picks them up.
-                        val now = System.currentTimeMillis()
-                        if (now - lastNotify > 8_000) { Repo.clearCache(); lastNotify = now }
-                    }
+                    // Some add no source of their own: they help the others to open their links.
+                    loaded[e.url] = start(e, file).map { Cs3Provider(it, nameFor(e, it.name)) }
+                    skipped.remove(e.url)
+                    PluginManager.installed[e.url] = PluginData(e.name, e.url, true, file.absolutePath, e.version)
+                    Log.i(TAG, "STARTED ${e.name}: ${loaded[e.url]?.size} sources")
+                    addedAny = true
+                    // Drop the cached partial home list as sources arrive so the UI picks them up.
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotify > 8_000) { Repo.clearCache(); lastNotify = now }
                 } catch (t: Throwable) {
                     // LinkageError too: some extensions need parts that only the CloudStream app has.
+                    plugins.remove(e.url)?.let { unregister(it) }
+                    running.remove(e.hash) // so it can be tried again
                     skip(e, t)
                 }
             }
-            if (addedAny) Repo.clearCache()
+            if (addedAny) {
+                Repo.clearCache()
+                // Some extensions finish their work only after this.
+                MainActivity.mainPluginsLoadedEvent.invoke(false)
+                MainActivity.afterPluginsLoadedEvent.invoke(false)
+            }
         }
     }
 
@@ -285,8 +355,19 @@ object Cs3Extensions {
     }
 
     private fun skip(e: Entry, why: Throwable) {
-        Log.w(TAG, "SKIPPED ${e.name} (${e.url}): $why")
-        if (!loaded.containsKey(e.url)) skipped[e.url] = why.toString()
+        Log.w(TAG, "SKIPPED ${e.name} (${e.url})", why)
+        if (!loaded.containsKey(e.url)) skipped[e.url] = explain(why)
+    }
+
+    /** Why an extension did not start, for the settings screen. */
+    private fun explain(why: Throwable): String {
+        val all = generateSequence(why) { it.cause }.take(6).toList()
+        val missing = all.firstOrNull { it is LinkageError || it is ReflectiveOperationException && it.message != null }
+        return when {
+            all.any { it is java.io.IOException } || why.message?.startsWith("HTTP") == true -> "تعذّر التحميل: ${why.message}"
+            missing != null -> "تحتاج جزءًا غير موجود في هذا التطبيق: ${missing.message.orEmpty().take(120)}"
+            else -> "خطأ عند التشغيل: ${all.last().let { it.message ?: it.javaClass.simpleName }.take(120)}"
+        }
     }
 
     private fun safeName(e: Entry) =
@@ -317,21 +398,10 @@ object Cs3Extensions {
     private fun sha256(bytes: ByteArray) =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private fun start(file: File): List<MainAPI> {
-        val ctx = NovaApp.instance
+    private fun start(e: Entry, file: File): List<MainAPI> {
+        // CloudStream gives extensions the open screen, and some insist on one.
+        val ctx: Context = NovaApp.currentActivity ?: NovaApp.instance
         val manifest = ZipFile(file).use { zip ->
-            // Before load() runs: refuse any plugin bytecode that touches CloudStream's own MainActivity.
-            // Plugins like WatchParty register activity-resume callbacks there that crash the main thread later.
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val e = entries.nextElement()
-                if (!e.isDirectory && e.name.endsWith(".dex")) {
-                    val text = zip.getInputStream(e).use { String(it.readBytes(), Charsets.ISO_8859_1) }
-                    if (appOnlyRefs.any { ref -> text.contains(ref) }) {
-                        error("تتطلب واجهة MainActivity من تطبيق CloudStream — تم تخطيها للحماية")
-                    }
-                }
-            }
             val entry = zip.getEntry("manifest.json") ?: error("no manifest.json")
             JSONObject(zip.getInputStream(entry).use { it.readBytes().decodeToString() })
         }
@@ -339,12 +409,13 @@ object Cs3Extensions {
         val plugin = loader.loadClass(manifest.getString("pluginClassName")).getDeclaredConstructor().newInstance() as BasePlugin
         plugin.filename = file.absolutePath
         if (manifest.optBoolean("requiresResources") && plugin is Plugin) plugin.resources = resourcesOf(ctx, file)
+        plugins[e.url] = plugin
         return run(plugin, ctx)
     }
 
     /** Runs an extension and returns the sources it registered. */
     internal fun run(plugin: BasePlugin, ctx: Context): List<MainAPI> {
-        com.lagradost.api.setContext(ctx)
+        com.lagradost.api.setContext(ctx.applicationContext)
         newPipe
         if (plugin is Plugin) plugin.load(ctx) else plugin.load()
         return APIHolder.allProviders.toList().filter { it.sourcePlugin == plugin.filename }.distinctBy { it.name } // twice after delete + install
