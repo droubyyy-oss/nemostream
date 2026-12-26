@@ -460,7 +460,8 @@ class MainActivity : AppCompatActivity() {
         b.tvHomeEmpty.visibility = View.GONE
         loadJob = lifecycleScope.launch {
             if (forceRefresh) runCatching { LiveTvProvider.loadCategories(forceRefresh = true) }
-            val sections = runCatching { Repo.homeSections(forceRefresh) }.getOrDefault(emptyList())
+            val sections = runCatching { Repo.homeSections(forceRefresh) }
+                .onFailure { android.util.Log.w("Home", "load", it) }.getOrDefault(emptyList())
                 .filter { sec -> sec.items.any { it.type != ContentType.LIVE } }
             b.refreshProgress.visibility = View.GONE
             b.heroLoading.visibility = View.GONE

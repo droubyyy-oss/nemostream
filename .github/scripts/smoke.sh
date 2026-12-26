@@ -23,13 +23,16 @@ adb root; sleep 5; adb wait-for-device
 adb logcat -c
 adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity
 sleep 60; shot 1-home
+adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml shots/ui.xml
+EMPTY=$(python3 .github/scripts/find_text.py "لا يوجد محتوى")$(python3 .github/scripts/find_text.py "جاري تجهيز المحتوى")
 adb shell am start -W -n $PKG/com.novatv.app.ui.SettingsActivity; sleep 4; shot 2-settings
 OK=1
 tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 3-repos &&
   tap "إضافة مثبّتة" && sleep 4 && shot 4-extensions &&
   tap "مثبّتة" && sleep 2 && shot 5-delete-question || OK=0
 adb logcat -d > shots/log.txt
-grep -E ' Cs3 *:|PowerFree' shots/log.txt | tail -20
+grep -E ' (Home|Cs3) *:|PowerFree' shots/log.txt | tail -40
+[ -z "$EMPTY" ] || { echo "::error::The home page is empty"; OK=0; }
 if grep -A15 'FATAL EXCEPTION' shots/log.txt; then echo "::error::The app crashed"; exit 1; fi
 if grep "ANR in $PKG" shots/log.txt; then echo "::error::The app stopped responding"; exit 1; fi
 adb shell pidof $PKG || { echo "::error::The app is not running"; exit 1; }

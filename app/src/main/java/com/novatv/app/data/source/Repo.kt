@@ -1,5 +1,6 @@
 package com.novatv.app.data.source
 
+import android.util.Log
 import com.novatv.app.data.ContentType
 import com.novatv.app.data.HomeSection
 import com.novatv.app.data.MediaItem
@@ -76,14 +77,15 @@ object Repo {
             // Someone else finished loading while we waited.
             if (!Cs3Extensions.isLoading) cachedSections?.let { if (it.isNotEmpty() && (!forceRefresh || it !== startedWith)) return@withLock familyFiltered(it) }
             if (powerFree) {
-                runCatching { PowerFreeProvider.items(forceRefresh) } // also starts the extensions
+                runCatching { PowerFreeProvider.items(forceRefresh) }.onSuccess { Log.i("Home", "links: ${it.size} titles") }
+                    .onFailure { Log.w("Home", "links", it) } // also starts the extensions
                 Cs3Extensions.awaitReady(20_000)
             }
             val sections = coroutineScope {
                 val vod = providers.map { p ->
-                    async { withTimeoutOrNull(PROVIDER_TIMEOUT) { runCatching { p.getHomeSections() }.getOrNull() }.orEmpty() }
+                    async { load(p.name) { p.getHomeSections() } }
                 }
-                val live = async { withTimeoutOrNull(PROVIDER_TIMEOUT) { runCatching { LiveTvProvider.sections() }.getOrNull() }.orEmpty() }
+                val live = async { load("live") { LiveTvProvider.sections() } }
                 val vodLists = vod.awaitAll()
                 val merged = if (powerFree) {
                     // Round-robin across sources so the top of home shows many sources, not only the first two.
@@ -97,6 +99,19 @@ object Repo {
     }
 
     private const val PROVIDER_TIMEOUT = 15_000L
+
+    /** One source's rows; none when it fails or is too slow. The log says which. */
+    private suspend fun load(name: String, block: suspend () -> List<HomeSection>): List<HomeSection> {
+        val start = System.currentTimeMillis()
+        val result = withTimeoutOrNull(PROVIDER_TIMEOUT) { runCatching { block() } }
+        val outcome = when {
+            result == null -> "too slow"
+            result.isFailure -> "failed: ${result.exceptionOrNull()}"
+            else -> "${result.getOrThrow().size} rows"
+        }
+        Log.i("Home", "$name: $outcome, ${System.currentTimeMillis() - start} ms")
+        return result?.getOrNull().orEmpty()
+    }
 
     /** Family mode (Settings): hide adult titles from every section. */
     private fun familyFiltered(sections: List<HomeSection>) =
