@@ -23,7 +23,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -44,7 +43,6 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
-import kotlin.random.Random
 
 /**
  * Downloads and runs the .cs3 extensions listed by a CloudStream repo.json.
@@ -391,27 +389,7 @@ object Cs3Extensions {
         return file
     }
 
-    /** GitHub turns away some requests when many files are asked for at once: wait and ask again. */
-    private suspend fun fetch(url: String): ByteArray {
-        var wait = 1_000L
-        repeat(RETRIES) {
-            try { return fetchOnce(url) } catch (e: BusyException) { Log.i(TAG, "$url: ${e.message}, again in $wait ms") }
-            catch (e: java.io.IOException) { Log.i(TAG, "$url: $e, again in $wait ms") }
-            delay(wait + Random.nextLong(1_000))
-            wait *= 2
-        }
-        return fetchOnce(url)
-    }
-
-    private class BusyException(message: String) : Exception(message)
-    private const val RETRIES = 4
-
-    private fun fetchOnce(url: String): ByteArray =
-        client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { resp ->
-            if (resp.code == 429 || resp.code >= 500) throw BusyException("HTTP ${resp.code}")
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            resp.body?.bytes() ?: error("empty file")
-        }
+    private suspend fun fetch(url: String): ByteArray = Download.patient(client, url)
 
     private fun sha256(bytes: ByteArray) =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

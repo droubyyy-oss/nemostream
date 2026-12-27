@@ -41,7 +41,7 @@ adb shell am force-stop $PKG; sleep 1
 printf '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map><string name="links">[&quot;%s&quot;]</string></map>\n' "$TEST" > shots/links.xml
 adb push shots/links.xml $D/aljoud_power_links.xml
 adb shell "chown \$(stat -c %u:%g $D) $D/aljoud_power_links.xml; chmod 660 $D/aljoud_power_links.xml; restorecon $D/aljoud_power_links.xml"
-adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 45
+adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 75
 adb shell am start -W -n $PKG/com.novatv.app.ui.SettingsActivity; sleep 4
 tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 5-repo-added &&
   tap "Test repo" && sleep 5 && shot 6-extensions &&
@@ -59,7 +59,7 @@ done
 adb shell am force-stop $PKG; sleep 2
 adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 12-home-second-start
 adb logcat -d > shots/log.txt
-grep -E ' (Home|Cs3) *:|PowerFree' shots/log.txt | tail -60
+grep -E ' (Home|Cs3|Download) *:|PowerFree' shots/log.txt | tail -60
 [ -z "$EMPTY" ] || { echo "::error::The home page is empty"; OK=0; }
 if grep -A15 'FATAL EXCEPTION' shots/log.txt; then echo "::error::The app crashed"; exit 1; fi
 if grep "ANR in $PKG" shots/log.txt; then echo "::error::The app stopped responding"; exit 1; fi

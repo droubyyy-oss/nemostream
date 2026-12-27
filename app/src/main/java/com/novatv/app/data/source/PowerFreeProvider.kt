@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
@@ -129,9 +130,43 @@ object PowerFreeProvider : ContentProvider {
         }
         val text = download(link)
         val items = parse(link, text)
-        if (items == null) return parse(link, saved).orEmpty()
+        if (items == null) {
+            // The home page does not wait for this: the content appears when the link answers.
+            if (text.isBlank()) { unanswered.add(link); retryUnanswered() }
+            return parse(link, saved).orEmpty()
+        }
         save(file, text)
         return items
+    }
+
+    /** Links that did not answer yet, and those being asked again right now. */
+    private val unanswered: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val asking: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun isUnanswered(link: String) = link in unanswered
+
+    fun retryUnanswered() {
+        for (link in unanswered.toList()) {
+            if (!asking.add(link)) continue
+            background.launch {
+                try {
+                    val text = Download.patient(client, link).decodeToString()
+                    if (!PowerFreeLinks.isEnabled(NovaApp.instance, link) || link !in PowerFreeLinks.all(NovaApp.instance)) {
+                        unanswered.remove(link)
+                    } else if (parse(link, text) != null) {
+                        save(savedCopy(link), text)
+                        unanswered.remove(link)
+                        memory = null
+                        Repo.clearCache()
+                        LiveTvProvider.clearCache()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "$link: ${e.message}")
+                } finally {
+                    asking.remove(link)
+                }
+            }
+        }
     }
 
     /** Written to a second file first: closing the app half way never leaves a broken copy. */
@@ -156,7 +191,7 @@ object PowerFreeProvider : ContentProvider {
 
     /** What is behind a link, in words, or null when the app cannot use it. */
     suspend fun describe(link: String): String? = withContext(Dispatchers.IO) {
-        val text = download(link)
+        val text = runCatching { Download.patient(client, link, tries = 4).decodeToString() }.getOrDefault("")
         val root = runCatching { JSONObject(text.trimStart('\uFEFF', ' ', '\r', '\n', '\t')) }.getOrNull()
         if (root?.has("pluginLists") == true) "مستودع إضافات: ${root.text("name").ifBlank { "CloudStream" }}"
         else parse(link, text)?.let { "${it.size} عنصر" }

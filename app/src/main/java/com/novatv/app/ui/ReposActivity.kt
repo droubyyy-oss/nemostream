@@ -66,6 +66,7 @@ class ReposActivity : AppCompatActivity() {
 
     /** Reads the links, which also installs what is missing; needed when another playlist is active. */
     private fun startExtensions() {
+        PowerFreeProvider.retryUnanswered()
         lifecycleScope.launch { runCatching { PowerFreeProvider.items() } }
     }
 
@@ -93,6 +94,8 @@ class ReposActivity : AppCompatActivity() {
                 val running = list.count { it.state == Cs3Extensions.State.INSTALLED }
                 SettingRow(url, name, "$origin • $running من ${list.size} إضافة شغّالة • اضغط لفتحه",
                     R.drawable.ic_nav_sources, if (on) ON else OFF, on)
+            } else if (on && PowerFreeProvider.isUnanswered(url)) {
+                SettingRow(url, "الرابط لم يرد بعد", "تُعاد المحاولة تلقائيًا • $url", R.drawable.ic_refresh, "انتظار", false)
             } else {
                 SettingRow(url, if (url.startsWith(PowerFreeLinks.CLOUD)) "كتالوج Internet Archive" else "قائمة محتوى",
                     if (own) url else "$origin • اضغط للتفعيل أو التعطيل",
