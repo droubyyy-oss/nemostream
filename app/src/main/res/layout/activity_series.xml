@@ -91,7 +91,7 @@
                     android:singleLine="true"
                     android:layout_weight="1.0"
                     android:inputType="text"
-                    android:imeOptions="actionSearch"
+                    android:imeOptions="actionSearch|flagNoExtractUi"
                     android:fontFamily="@font/meme"
                     android:paddingEnd="4dp">
                 </EditText>
@@ -214,7 +214,7 @@
                         android:singleLine="true"
                         android:layout_weight="1.0"
                         android:inputType="text"
-                        android:imeOptions="actionSearch"
+                        android:imeOptions="actionSearch|flagNoExtractUi"
                         android:fontFamily="@font/meme"
                         android:paddingStart="6dp"
                         android:paddingEnd="6dp">

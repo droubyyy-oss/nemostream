@@ -83,6 +83,9 @@ if grep -A15 'FATAL EXCEPTION' shots/log.txt; then echo "::error::The app crashe
 if grep "ANR in $PKG" shots/log.txt; then echo "::error::The app stopped responding"; exit 1; fi
 adb shell pidof $PKG || { echo "::error::The app is not running"; exit 1; }
 # A crash on purpose: it must be shown at the next start, and kept in Settings.
+# From the home page alone: with other pages open Android goes back to one of those instead.
+adb shell am force-stop $PKG; sleep 2
+adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 20
 adb shell am crash $PKG; sleep 4
 adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 15-crash-message
 tap_exact "نسخ" || { echo "::error::No crash message"; OK=0; }
