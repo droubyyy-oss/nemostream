@@ -2,6 +2,7 @@ package com.novatv.app.ui
 
 import android.app.Activity
 import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -103,6 +104,8 @@ object PlaylistUi {
         inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         isSingleLine = true
+        // Sideways, the keyboard would otherwise hide the whole form.
+        imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_DONE
         setTextColor(0xFFFFFFFF.toInt())
         setHintTextColor(0xFF8892B0.toInt())
         textSize = 14f
