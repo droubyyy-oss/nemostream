@@ -62,7 +62,7 @@
                 android:singleLine="true"
                 android:layout_weight="1.0"
                 android:inputType="text"
-                android:imeOptions="actionSearch"
+                android:imeOptions="actionSearch|flagNoExtractUi|flagNoFullscreen"
                 android:fontFamily="@font/meme"
                 android:layout_marginStart="10dp"
                 android:layout_marginEnd="8dp">
