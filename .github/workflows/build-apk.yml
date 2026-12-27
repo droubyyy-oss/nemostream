@@ -16,6 +16,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.ver.outputs.version_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -105,3 +107,24 @@ jobs:
           git add .
           git commit -q -m "Screenshots of $GITHUB_SHA"
           git push --force "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git" screenshots
+
+  # GitHub always zips what is under Actions. A release gives the .apk itself, at an address that never changes:
+  # https://github.com/<owner>/<repo>/releases/latest/download/ALJOUD-Plus.apk
+  release:
+    needs: [build, try]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version_name }}
+        run: |
+          mv dist/*.apk ALJOUD-Plus.apk
+          gh release create "v$VERSION" ALJOUD-Plus.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "ALJOUD+ v$VERSION" --notes "نزّل ALJOUD-Plus.apk وافتحه على جهازك مباشرة. يتثبت فوق النسخة السابقة."

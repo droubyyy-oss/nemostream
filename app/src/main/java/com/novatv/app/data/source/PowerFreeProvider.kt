@@ -65,6 +65,8 @@ object PowerFreeProvider : ContentProvider {
     // ---------------------------------------------------------------- loading the links
 
     suspend fun items(forceRefresh: Boolean = false): List<MediaItem> = withContext(Dispatchers.IO) {
+        // Searching must not wait for a refresh that is under way.
+        if (!forceRefresh) memory?.let { return@withContext it }
         lock.withLock {
             // Home and Live refresh one after the other: one download is enough for both.
             val fresh = System.currentTimeMillis() - downloadedAt < JUST_LOADED_MS

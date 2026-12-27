@@ -12,7 +12,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 object Repo {
     /** "المحتوى المجاني الكامل": Arabic series from iFilm's own site, then the catalog and the added links. */
@@ -71,25 +70,25 @@ object Repo {
     /**
      * One shared load: if the home page is still loading when Movies / Series is opened,
      * that screen waits for the same load instead of starting a second one.
-     * A slow site is given up after 15 seconds so it never holds the others back.
+     * A slow site is given up after 8 seconds so it never holds the others back.
      */
     suspend fun homeSections(forceRefresh: Boolean = false): List<HomeSection> = withContext(Dispatchers.IO) {
-        // While extensions are still arriving, never reuse a partial cached home list.
-        if (!forceRefresh && !Cs3Extensions.isLoading) cachedSections?.let { if (it.isNotEmpty()) return@withContext familyFiltered(it) }
+        if (!forceRefresh) cachedSections?.let { if (it.isNotEmpty()) { ExtensionHome.start(); return@withContext complete(it) } }
         val startedWith = cachedSections
         loadLock.withLock {
             // Someone else finished loading while we waited.
-            if (!Cs3Extensions.isLoading) cachedSections?.let { if (it.isNotEmpty() && (!forceRefresh || it !== startedWith)) return@withLock familyFiltered(it) }
+            cachedSections?.let { if (it.isNotEmpty() && (!forceRefresh || it !== startedWith)) return@withLock complete(it) }
             if (powerFree) {
                 runCatching { PowerFreeProvider.items(forceRefresh) }.onSuccess { Log.i("Home", "links: ${it.size} titles") }
                     .onFailure { Log.w("Home", "links", it) } // also starts the extensions
-                Cs3Extensions.awaitReady(20_000)
             }
             // Read before the websites start: on a slow device they take all its time, and with
             // the same time limit even the list that is already in memory would be lost.
             val builtIn = if (powerFree) runCatching { PowerFreeProvider.getHomeSections() }.getOrDefault(emptyList()) else emptyList()
             val sections = coroutineScope {
-                val vod = providers.map { p ->
+                // The extensions have a few seconds; whatever comes later is added to the open page.
+                val extensions = async { if (powerFree) ExtensionHome.load(forceRefresh, EXTENSIONS_WAIT) }
+                val vod = providers.filter { it !is Cs3Provider }.map { p ->
                     async { if (p === PowerFreeProvider) builtIn else load(p.name) { p.getHomeSections() } }
                 }
                 val live = async { load("live") { LiveTvProvider.sections() } }
@@ -98,19 +97,28 @@ object Repo {
                     // Round-robin across sources so the top of home shows many sources, not only the first two.
                     (0 until (vodLists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> vodLists.mapNotNull { it.getOrNull(i) } }
                 } else vodLists.flatten()
+                extensions.await()
                 (merged + live.await())
             }.filter { it.items.isNotEmpty() }
-            if (sections.isNotEmpty() && (!powerFree || !Cs3Extensions.isLoading)) cachedSections = sections
-            familyFiltered(sections)
+            if (sections.isNotEmpty()) cachedSections = sections
+            complete(sections)
         }
     }
 
-    private const val PROVIDER_TIMEOUT = 15_000L
+    private const val PROVIDER_TIMEOUT = 8_000L
+    private const val EXTENSIONS_WAIT = 5_000L
+
+    /** [base] with the extension rows that are here by now, right after the first rows. */
+    private fun complete(base: List<HomeSection>): List<HomeSection> =
+        familyFiltered(if (powerFree) base.take(3) + ExtensionHome.sections() + base.drop(3) else base)
+
+    /** Extension rows for the home page that is open; none when a subscription is active. */
+    fun extensionSections(): List<HomeSection> = if (powerFree) familyFiltered(ExtensionHome.sections()) else emptyList()
 
     /** One source's rows; none when it fails or is too slow. The log says which. */
     private suspend fun load(name: String, block: suspend () -> List<HomeSection>): List<HomeSection> {
         val start = System.currentTimeMillis()
-        val result = withTimeoutOrNull(PROVIDER_TIMEOUT) { runCatching { block() } }
+        val result = within(PROVIDER_TIMEOUT) { runCatching { block() } }
         val outcome = when {
             result == null -> "too slow"
             result.isFailure -> "failed: ${result.exceptionOrNull()}"
@@ -152,19 +160,6 @@ object Repo {
             }
         }
         grouped.mapValues { (_, list) -> list.distinctBy { it.pageUrl.ifBlank { it.title } } }
-    }
-
-    suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val q = query.trim()
-        if (q.isBlank()) return@withContext emptyList()
-        coroutineScope {
-            val vodDef = providers.map { p ->
-                async { runCatching { p.search(q) }.getOrDefault(emptyList()) }
-            }
-            val liveDef = async { runCatching { LiveTvProvider.search(q) }.getOrDefault(emptyList()) }
-            val all = vodDef.awaitAll().flatten() + liveDef.await()
-            all.distinctBy { it.pageUrl.ifBlank { ":" } }
-        }
     }
 
     suspend fun loadDetails(item: MediaItem): MediaItem {

@@ -37,7 +37,7 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
 
     // ---------------------------------------------------------------- lists
 
-    override suspend fun getHomeSections(): List<HomeSection> = withContext(Dispatchers.IO) {
+    override suspend fun getHomeSections(): List<HomeSection> = withContext(ExtensionHome.threads) {
         if (!api.hasMainPage) return@withContext emptyList()
         val limit = Semaphore(3)
         coroutineScope {
@@ -58,7 +58,7 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
         }
     }
 
-    override suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    override suspend fun search(query: String): List<MediaItem> = withContext(searchThreads) {
         attempt("search") { api.search(query, 1) }?.items.orEmpty().mapNotNull { item(it, name) }
     }
 
@@ -161,6 +161,9 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
     }
 
     private companion object {
+        /** Apart from the home page's: a search never waits for rows that are still loading. */
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val searchThreads = Dispatchers.IO.limitedParallelism(24)
         const val EPISODE = "cs3:"
         const val MAX_ROWS = 6
         const val MAX_SUBTITLES = 12

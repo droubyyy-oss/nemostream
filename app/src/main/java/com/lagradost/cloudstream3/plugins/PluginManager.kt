@@ -13,6 +13,11 @@ data class PluginData(
 object PluginManager {
     internal val installed = java.util.concurrent.ConcurrentHashMap<String, PluginData>()
 
+    /** File of the extension -> the extension. */
+    val plugins: MutableMap<String, BasePlugin> = java.util.concurrent.ConcurrentHashMap()
+    /** Address of the extension -> the extension. */
+    val urlPlugins: MutableMap<String, BasePlugin> = java.util.concurrent.ConcurrentHashMap()
+
     fun getPluginsOnline(): Array<PluginData> = installed.values.toTypedArray()
     fun getPluginsLocal(): Array<PluginData> = emptyArray()
     fun unloadPlugin(absolutePath: String) {}

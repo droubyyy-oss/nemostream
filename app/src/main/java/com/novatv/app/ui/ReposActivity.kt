@@ -115,17 +115,18 @@ class ReposActivity : AppCompatActivity() {
         states = Cs3Extensions.extensions(repo).associateBy { it.url }
         return top + states.values.map { e ->
             val (badge, note) = when (e.state) {
-                Cs3Extensions.State.INSTALLED -> "مفعّلة" to ""
+                Cs3Extensions.State.INSTALLED -> "مفعّلة" to e.problem
                 Cs3Extensions.State.INSTALLING -> "جاري التثبيت" to ""
                 Cs3Extensions.State.DISABLED -> "معطّلة" to ""
                 Cs3Extensions.State.REMOVED -> "محذوفة" to "اضغط لتثبيتها من جديد"
                 Cs3Extensions.State.DUPLICATE -> "مكررة" to "شغّالة من مستودع آخر"
                 Cs3Extensions.State.DOWN -> "متوقفة" to "أوقفها صاحبها"
+                Cs3Extensions.State.NOT_NEEDED -> "غير لازمة" to "تضيف أزرارًا لواجهة CloudStream الأصلية فقط، وليس فيها محتوى"
                 Cs3Extensions.State.FAILED -> "لا تعمل" to e.problem.ifBlank { "سبب غير معروف" }
             }
             SettingRow(e.url, e.name, note.ifBlank { e.description }.ifBlank { "إضافة محتوى" },
                 R.drawable.ic_nav_sources, badge, e.state == Cs3Extensions.State.INSTALLED,
-                clickable = on && e.state != Cs3Extensions.State.DOWN)
+                clickable = on && e.state != Cs3Extensions.State.DOWN && e.state != Cs3Extensions.State.NOT_NEEDED)
         }
     }
 

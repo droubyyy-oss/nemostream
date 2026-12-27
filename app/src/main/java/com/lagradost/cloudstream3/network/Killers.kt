@@ -12,9 +12,17 @@ import okhttp3.Response
 class CloudflareKiller : Interceptor {
     val savedCookies: MutableMap<String, Map<String, String>> = mutableMapOf()
     fun getCookieHeaders(url: String): Headers = Headers.headersOf()
-    override fun intercept(chain: Interceptor.Chain): Response = chain.proceed(chain.request())
+    override fun intercept(chain: Interceptor.Chain): Response = chain.proceed(chain.request()).also {
+        // Only remembered, so Settings can say why an extension shows nothing.
+        if (it.header("cf-mitigated") == "challenge") guarded.add(it.request.url.host.removePrefix("www."))
+    }
 
     companion object {
+        private val guarded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        internal fun isGuarded(url: String) = guarded.isNotEmpty() &&
+            url.substringAfter("://").substringBefore('/').removePrefix("www.") in guarded
+
+
         const val TAG = "CloudflareKiller"
         fun parseCookieMap(cookie: String): Map<String, String> = cookie.split(";").mapNotNull {
             val (name, value) = it.split("=", limit = 2).takeIf { p -> p.size == 2 } ?: return@mapNotNull null

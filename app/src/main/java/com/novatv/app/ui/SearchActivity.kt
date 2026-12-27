@@ -13,8 +13,12 @@ import androidx.recyclerview.widget.GridLayoutManager
 import com.novatv.app.R
 import com.novatv.app.data.ContentType
 import com.novatv.app.data.MediaItem
+import com.novatv.app.data.source.Cs3Provider
+import com.novatv.app.data.source.ExtensionSearch
 import com.novatv.app.data.source.LiveTvProvider
+import com.novatv.app.data.source.PowerFreeProvider
 import com.novatv.app.data.source.Repo
+import com.novatv.app.data.source.within
 import com.novatv.app.databinding.ActivityUnifiedSearchBinding
 import com.novatv.app.ui.adapters.SearchResultAdapter
 import com.novatv.app.util.ThemeManager
@@ -25,7 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Unified search. Live channels show at once (they are local), then each site's results are
@@ -114,31 +117,42 @@ class SearchActivity : AppCompatActivity() {
         searchJob?.cancel()
         results.clear()
         pending = 0
-        if (q.length < 2) {
+        if (q.isEmpty()) {
             presetItems?.let { results.addAll(it) }
             render()
             return
         }
+        pending = 1
         render()
         searchJob = lifecycleScope.launch {
-            delay(350) // wait until the user pauses typing
-            // 1) live channels: local and fast
-            val live = runCatching { withContext(Dispatchers.IO) { LiveTvProvider.search(q) } }.getOrDefault(emptyList())
-            add(live)
-            // 2) every site in parallel; each adds its results when it answers
-            pending = Repo.providers.size
+            val typed = System.currentTimeMillis()
+            delay(120) // letters typed quickly after each other count as one search
+            // 1) what the app already has: shown at once, from the first letter
+            val (extensions, own) = Repo.providers.partition { it is Cs3Provider }
+            val (local, sites) = own.partition { it === PowerFreeProvider }
+            add(matching(q, runCatching { withContext(Dispatchers.IO) { LiveTvProvider.search(q) } }.getOrDefault(emptyList()) +
+                local.flatMap { p -> runCatching { p.search(q) }.getOrDefault(emptyList()) }))
+            android.util.Log.i("Search", "on the device: ${results.size} results after ${System.currentTimeMillis() - typed} ms")
+            pending = 0
+            if (q.length < 2) { render(); return@launch }
+            // 2) the websites, once the user has stopped typing; each adds its results when it answers
+            pending = sites.size + extensions.size
             render()
-            Repo.providers.forEach { p ->
-                launch {
-                    val found = withTimeoutOrNull(20_000) {
-                        runCatching { withContext(Dispatchers.IO) { p.search(q) } }.getOrDefault(emptyList())
-                    }.orEmpty()
-                    pending--
-                    // sites return loose matches; keep only titles that really contain the words typed
-                    add(com.novatv.app.util.ContentFilter.apply(found.filter { com.novatv.app.util.TextNorm.matches(it.title, q) }))
-                }
-            }
+            delay(if (extensions.isEmpty()) 230 else 500)
+            sites.forEach { p -> launch { found(q, within(15_000) { p.search(q) }.orEmpty()) } }
+            ExtensionSearch.ordered(extensions).forEach { p -> launch { found(q, ExtensionSearch.ask(p, q)) } }
         }
+    }
+
+    private suspend fun found(q: String, items: List<MediaItem>) {
+        val good = matching(q, items)
+        pending--
+        add(good)
+    }
+
+    /** Sites return loose matches; keep only titles that really contain the words typed. */
+    private suspend fun matching(q: String, items: List<MediaItem>) = withContext(Dispatchers.Default) {
+        com.novatv.app.util.ContentFilter.apply(items.filter { com.novatv.app.util.TextNorm.matches(it.title, q) })
     }
 
     private suspend fun add(items: List<MediaItem>) {
@@ -161,7 +175,7 @@ class SearchActivity : AppCompatActivity() {
             }
         }
         adapter.submitList(shown)
-        binding.tvSearchCount.text = "${shown.size} نتيجة"
+        binding.tvSearchCount.text = "${shown.size} نتيجة" + if (pending > 1) " • باقي $pending مصدر" else ""
 
         listOf(
             binding.tabAll to Filter.ALL, binding.tabChannels to Filter.LIVE,
@@ -173,10 +187,10 @@ class SearchActivity : AppCompatActivity() {
         binding.pbSearchLoading.visibility = if (loading) View.VISIBLE else View.GONE
         when {
             shown.isNotEmpty() -> binding.layoutSearchEmpty.visibility = View.GONE
-            q.length < 2 && presetItems == null -> {
+            q.isEmpty() && presetItems == null -> {
                 binding.layoutSearchEmpty.visibility = View.VISIBLE
                 binding.tvEmptyTitle.text = "ابحث عن قناة أو فيلم أو مسلسل"
-                binding.tvEmptySubtitle.text = "اكتب حرفين على الأقل"
+                binding.tvEmptySubtitle.text = "النتائج بتطلع من أول حرف"
             }
             loading -> {
                 binding.layoutSearchEmpty.visibility = View.VISIBLE

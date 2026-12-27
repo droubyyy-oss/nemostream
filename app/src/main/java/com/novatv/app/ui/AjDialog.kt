@@ -86,7 +86,7 @@ object AjDialog {
     fun message(
         act: Activity, title: String, message: String,
         primary: String? = "حسناً", secondary: String? = null,
-        icon: Int? = null, onPrimary: (() -> Unit)? = null, onSecondary: (() -> Unit)? = null
+        icon: Int? = null, onSecondary: (() -> Unit)? = null, onPrimary: (() -> Unit)? = null
     ): Handle {
         val h = base(act, title, icon)
         h.binding.ajDialogMessage.text = message
@@ -100,7 +100,7 @@ object AjDialog {
 
     /** Yes/No question. */
     fun confirm(act: Activity, title: String, message: String, yes: String, onYes: () -> Unit, icon: Int? = null) =
-        message(act, title, message, yes, "إلغاء", icon, onYes)
+        message(act, title, message, yes, "إلغاء", icon, onPrimary = onYes)
 
     /** Pick one option; the current one has a ticked square. Picking closes the popup. */
     fun choose(act: Activity, title: String, options: List<String>, current: Int, icon: Int? = null, onPick: (Int) -> Unit): Handle {

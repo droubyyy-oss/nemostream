@@ -22,8 +22,10 @@ import com.novatv.app.data.AppConfig
 import com.novatv.app.data.FavoritesManager
 import com.novatv.app.data.PlaylistRepo
 import com.novatv.app.data.PowerFreeLinks
+import com.novatv.app.util.CrashReporter
 import com.novatv.app.util.ParentalLock
 import com.novatv.app.data.UiPrefs
+import com.novatv.app.data.source.ExtensionHome
 import com.novatv.app.data.source.Http
 import com.novatv.app.data.source.LiveTvProvider
 import com.novatv.app.data.source.Repo
@@ -107,6 +109,7 @@ class SettingsActivity : AppCompatActivity() {
         val pl = PlaylistRepo.active(this)
         val repoCount = PowerFreeLinks.added(this).size
         val pinOn = ParentalLock.hasPin(this)
+        val crashCount = CrashReporter.count(this)
         adapter.submit(
             listOf(
                 SettingRow("uiscale", "حجم الواجهة والأيقونات والخط", uiScaleDescriptions[scaleIdx],
@@ -150,6 +153,8 @@ class SettingsActivity : AppCompatActivity() {
                     R.drawable.ic_nav_info, "الجود+", true),
                 SettingRow("cache", "تنظيف الذاكرة المؤقتة (الكاش)", "تحرير مساحة التخزين وتحسين سرعة التطبيق وأدائه",
                     R.drawable.ic_nav_trash, "تنظيف", true),
+                SettingRow("crashes", "سجل الكراشات (Crash Logs)", if (crashCount > 0) "عرض ونسخ سبب كل توقف مفاجئ للتطبيق" else "لا يوجد أي توقف مفاجئ",
+                    R.drawable.ic_nav_info, if (crashCount > 0) "$crashCount" else "فارغ", crashCount > 0),
                 SettingRow("support", "الدعم الفني المباشر (واتساب)", "تواصل مباشر مع فريق الدعم الفني",
                     R.drawable.ic_nav_info, "دعم 24/7", true),
                 SettingRow("customize", "تخصيص الشاشة الرئيسية", "الخلفية، الإضاءة، وإظهار أو إخفاء أقسام الرئيسية",
@@ -192,7 +197,7 @@ class SettingsActivity : AppCompatActivity() {
             "lview" -> choose(row.title, UiPrefs.liveViewLabels, UiPrefs.liveView(this)) { UiPrefs.setLiveView(this, it); refreshRows() }
             "dlnet" -> choose(row.title, UiPrefs.downloadNetLabels, UiPrefs.downloadNet(this)) { UiPrefs.setDownloadNet(this, it); refreshRows() }
             "family" -> choose(row.title, listOf("معطّل — عرض جميع المحتويات والقنوات", "مفعّل — فلترة المحتوى المخصص للبالغين"),
-                if (UiPrefs.familyMode(this)) 1 else 0) { UiPrefs.setFamilyMode(this, it == 1); refreshRows() }
+                if (UiPrefs.familyMode(this)) 1 else 0) { UiPrefs.setFamilyMode(this, it == 1); ExtensionHome.forget(); Repo.clearCache(); Repo.changedByUser = true; refreshRows() }
             "autonext" -> choose(row.title, listOf("مفعّل — الانتقال تلقائياً للحلقة التالية", "معطّل — التوقف عند انتهاء الحلقة"),
                 if (UiPrefs.autoNext(this)) 0 else 1) { UiPrefs.setAutoNext(this, it == 0); refreshRows() }
             "addpl" -> ParentalLock.require(this, ParentalLock.Section.PLAYLISTS) { PlaylistUi.add(this, lifecycleScope) { refreshRows() } }
@@ -200,6 +205,7 @@ class SettingsActivity : AppCompatActivity() {
                 startActivity(Intent(this, ReposActivity::class.java))
             }
             "playlists" -> ParentalLock.require(this, ParentalLock.Section.PLAYLISTS) { PlaylistUi.manager(this, lifecycleScope) { refreshRows() } }
+            "crashes" -> startActivity(Intent(this, CrashLogsActivity::class.java))
             "support" -> { /* WhatsApp link will be added later */ }
             "sync" -> refreshContent()
             "subinfo" -> PlaylistUi.subscription(this)

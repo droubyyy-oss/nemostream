@@ -11,7 +11,9 @@
 الروابط المفعّلة تلقائيًا موجودة في `app/src/main/java/com/novatv/app/data/PowerFreeLinks.kt`.
 
 ## البناء
-كل رفع على `main` يبني APK تلقائيًا: Actions ← Build APK ← Artifacts. يحتاج البناء المحلي JDK 17 وAndroid SDK 34 وGradle 8.7: `gradle assembleDebug`.
+**تنزيل مباشر (بدون zip):** https://github.com/droubyyy-oss/nemostream/releases/latest/download/ALJOUD-Plus.apk
+
+كل رفع على `main` يبني APK تلقائيًا، وينشره في Releases بعد نجاح الفحص على المحاكي. يحتاج البناء المحلي JDK 17 وAndroid SDK 34 وGradle 8.7: `gradle assembleDebug`.
 
 ## الترخيص
 مكتبة CloudStream بترخيص GPL-3.0: من يوزّع التطبيق على غيره يلزمه إتاحة الكود المصدري لهم.

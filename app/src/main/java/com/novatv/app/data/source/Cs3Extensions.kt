@@ -7,10 +7,12 @@ import android.util.Log
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivity
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.plugins.PluginData
 import com.lagradost.cloudstream3.plugins.PluginManager
+import com.lagradost.cloudstream3.syncproviders.AccountManager
 import com.lagradost.cloudstream3.utils.extractorApis
 import com.novatv.app.NovaApp
 import com.novatv.app.data.AppConfig
@@ -55,7 +57,7 @@ object Cs3Extensions {
 
     private class Entry(val name: String, val version: Int, val url: String, val hash: String)
 
-    enum class State { INSTALLED, INSTALLING, DISABLED, REMOVED, DUPLICATE, DOWN, FAILED }
+    enum class State { INSTALLED, INSTALLING, DISABLED, REMOVED, DUPLICATE, DOWN, NOT_NEEDED, FAILED }
 
     /** One extension of a repo, as shown in Settings. */
     class Info(val name: String, val description: String, val url: String, val state: State, val problem: String, val hasSettings: Boolean)
@@ -110,10 +112,13 @@ object Cs3Extensions {
         }
     }
 
-    /** Non-content plugins (like WatchParty) hook the CloudStream app screens and crash outside it. */
+    /**
+     * These bring no content: they add buttons to CloudStream's own screens and player, which are not here.
+     * They would do nothing, or close the app as StreamBoost did.
+     */
     private fun isBlockedName(text: String): Boolean {
         val s = text.lowercase()
-        return "watchparty" in s
+        return "watchparty" in s || "streamboost" in s
     }
 
     private val client by lazy {
@@ -189,6 +194,8 @@ object Cs3Extensions {
     /** Takes back everything the extension added, as CloudStream does, so it can be started again. */
     private fun unregister(plugin: BasePlugin) {
         runCatching { plugin.beforeUnload() }
+        PluginManager.plugins.values.remove(plugin)
+        PluginManager.urlPlugins.values.remove(plugin)
         APIHolder.allProviders.withLock { APIHolder.allProviders.removeAll { it.sourcePlugin == plugin.filename } }
         extractorApis.withLock { extractorApis.removeAll { it.sourcePlugin == plugin.filename } }
     }
@@ -208,6 +215,7 @@ object Cs3Extensions {
                 val name = o.optString("name").ifBlank { o.optString("internalName") }
                 if (name.isBlank() || url.isBlank()) return@mapNotNull null
                 val state = when {
+                    isBlockedName(name) || isBlockedName(url) -> State.NOT_NEEDED
                     isRemoved(url) -> State.REMOVED
                     isDisabled(url) -> State.DISABLED
                     loaded.containsKey(url) -> State.INSTALLED
@@ -217,8 +225,9 @@ object Cs3Extensions {
                     busy -> State.INSTALLING
                     else -> State.DISABLED // the whole repo is off
                 }
+                val guarded = loaded[url].orEmpty().any { CloudflareKiller.isGuarded(it.mainUrl) }
                 Info(name, if (o.isNull("description")) "" else o.optString("description"), url, state,
-                    skipped[url].orEmpty(), (plugins[url] as? Plugin)?.openSettings != null)
+                    if (guarded) "موقعها محمي بـ Cloudflare: قد لا يظهر محتواها" else skipped[url].orEmpty(), (plugins[url] as? Plugin)?.openSettings != null)
             }
         }.distinctBy { it.url }
     }
@@ -252,20 +261,20 @@ object Cs3Extensions {
         (plugins[url] as? Plugin)?.openSettings?.invoke(screen)
     }
 
-    /** Called while the app is closing because of [error]: the extension that caused it does not run again by itself. */
-    fun disableAfterCrash(error: Throwable) {
+    /** Called while the app is closing because of [error]: the extension that caused it does not run again by itself. Its name. */
+    fun disableAfterCrash(error: Throwable): String? {
         val classes = generateSequence(error) { it.cause }.take(5).flatMap { it.stackTrace.asSequence() }.map { it.className }.toSet()
         val guilty = plugins.entries.firstOrNull { (_, plugin) ->
             val loader = plugin.javaClass.classLoader
             classes.any { name -> runCatching { Class.forName(name, false, loader).classLoader === loader }.getOrDefault(false) }
-        }?.key ?: return
+        }?.key ?: return null
         disabledPrefs.edit().putBoolean(guilty, true).commit()
+        return PluginManager.installed[guilty]?.internalName ?: guilty.substringAfterLast('/').removeSuffix(".cs3")
     }
 
     private fun listFile(url: String) = File(folder, "list-${url.hashCode()}.json")
 
     private suspend fun update(link: String, urls: List<String>) {
-        val before = loaded.size
         for (url in urls) {
             val text = runCatching { fetch(url).decodeToString() }
                 .onFailure { Log.w(TAG, "$url: ${it.message}") }.getOrNull() ?: continue
@@ -273,9 +282,6 @@ object Cs3Extensions {
             if (entries.isEmpty()) continue
             runCatching { listFile(url).writeText(text) }
             install(link, entries)
-        }
-        if (loaded.size != before) {
-            Repo.clearCache()
         }
     }
 
@@ -286,7 +292,7 @@ object Cs3Extensions {
             val url = o.optString("url")
             when {
                 name.isBlank() || !url.startsWith("http") -> null
-                isBlockedName(name) || isBlockedName(url) -> null.also { skipped[url] = "مكوّن يعتمد على واجهة CloudStream وليس مصدر محتوى" }
+                isBlockedName(name) || isBlockedName(url) -> null
                 o.optInt("status", 1) == 0 -> null.also { skipped[url] = "marked as down by its author" }
                 else -> Entry(name, o.optInt("version", 1), url, o.optString("fileHash"))
             }
@@ -323,7 +329,7 @@ object Cs3Extensions {
                     addedAny = true
                     // Drop the cached partial home list as sources arrive so the UI picks them up.
                     val now = System.currentTimeMillis()
-                    if (now - lastNotify > 8_000) { Repo.clearCache(); lastNotify = now }
+                    if (now - lastNotify > 8_000) { ExtensionHome.start(); lastNotify = now }
                 } catch (t: Throwable) {
                     // LinkageError too: some extensions need parts that only the CloudStream app has.
                     plugins.remove(e.url)?.let { unregister(it) }
@@ -332,7 +338,7 @@ object Cs3Extensions {
                 }
             }
             if (addedAny) {
-                Repo.clearCache()
+                ExtensionHome.start()
                 // Some extensions finish their work only after this.
                 MainActivity.mainPluginsLoadedEvent.invoke(false)
                 MainActivity.afterPluginsLoadedEvent.invoke(false)
@@ -406,12 +412,15 @@ object Cs3Extensions {
         plugin.filename = file.absolutePath
         if (manifest.optBoolean("requiresResources") && plugin is Plugin) plugin.resources = resourcesOf(ctx, file)
         plugins[e.url] = plugin
+        PluginManager.plugins[file.absolutePath] = plugin
+        PluginManager.urlPlugins[e.url] = plugin
         return run(plugin, ctx)
     }
 
     /** Runs an extension and returns the sources it registered. */
     internal fun run(plugin: BasePlugin, ctx: Context): List<MainAPI> {
         com.lagradost.api.setContext(ctx.applicationContext)
+        AccountManager.initMainAPI()
         newPipe
         if (plugin is Plugin) plugin.load(ctx) else plugin.load()
         return APIHolder.allProviders.toList().filter { it.sourcePlugin == plugin.filename }.distinctBy { it.name } // twice after delete + install

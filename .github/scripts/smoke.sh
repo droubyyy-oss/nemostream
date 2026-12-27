@@ -51,6 +51,11 @@ tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 5-
   adb shell input swipe 1200 400 1200 1000 200 && sleep 1 && tap "تشغيل الـ Repository" && sleep 4 && shot 10-repo-off &&
   tap "تشغيل الـ Repository" && sleep 8 && shot 11-repo-on || OK=0
 [ $OK = 1 ] || shot failed-step
+# Search with one letter: what the app has itself must show at once, even with extensions running.
+adb shell am start -W -n $PKG/com.novatv.app.ui.SearchActivity; sleep 3
+adb shell input text a; sleep 4; shot 13-search
+adb logcat -d | grep -E ' Search *: on the device: [1-9]' || { echo "::error::Search found nothing on the device"; OK=0; }
+adb shell input text n; sleep 15; shot 14-search-extensions
 # Every extension of the test repo must have started.
 adb logcat -d > shots/log.txt
 for e in Arte IPTV Nebula SimklProvider TV YouTube; do
@@ -64,4 +69,11 @@ grep -E ' (Home|Cs3|Download) *:|PowerFree' shots/log.txt | tail -60
 if grep -A15 'FATAL EXCEPTION' shots/log.txt; then echo "::error::The app crashed"; exit 1; fi
 if grep "ANR in $PKG" shots/log.txt; then echo "::error::The app stopped responding"; exit 1; fi
 adb shell pidof $PKG || { echo "::error::The app is not running"; exit 1; }
+# A crash on purpose: it must be shown at the next start, and kept in Settings.
+adb shell am crash $PKG; sleep 4
+adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 15-crash-message
+tap_exact "نسخ" || { echo "::error::No crash message"; OK=0; }
+sleep 1; shot 16-copied
+adb shell am start -W -n $PKG/com.novatv.app.ui.CrashLogsActivity; sleep 4; shot 17-crash-log
+tap "كراش 1" && sleep 2 && shot 18-crash-menu && tap_exact "عرض كامل" && sleep 2 && shot 19-crash-text || OK=0
 [ $OK = 1 ]

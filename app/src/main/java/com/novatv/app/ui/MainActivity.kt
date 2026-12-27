@@ -50,6 +50,7 @@ import com.novatv.app.vpn.VpnManager
 import com.novatv.app.vpn.VpnQuickConnectDialog
 import com.novatv.app.vpn.VpnStatus
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 import java.text.SimpleDateFormat
@@ -105,6 +106,7 @@ class MainActivity : AppCompatActivity() {
         setupHero()
         setupReviews()
         observeVpnState()
+        observeExtensions()
         loadHome(forceRefresh = false)
         askLocationOnceThenLoadWeather()
         b.navLive.requestFocus()
@@ -493,17 +495,34 @@ class MainActivity : AppCompatActivity() {
         renderRows(sections)
     }
 
-    private fun renderRows(sections: List<HomeSection>) {
+    /** Rows of extensions that answered after the page was drawn go below the others, so nothing moves under the user. */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun observeExtensions() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                com.novatv.app.data.source.ExtensionHome.arrived.sample(2_000).collect {
+                    if (loadJob?.isActive == true || shownRows.isEmpty()) return@collect
+                    renderRows(Repo.extensionSections().filter { it.title !in shownRows }, append = true)
+                }
+            }
+        }
+    }
+
+    /** Titles of the rows on the page. */
+    private val shownRows = mutableSetOf<String>()
+
+    private fun renderRows(sections: List<HomeSection>, append: Boolean = false) {
         val container = b.rowsContainer
-        container.removeAllViews()
+        if (!append) { container.removeAllViews(); shownRows.clear() }
         val font = ResourcesCompat.getFont(this, R.font.meme)
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
 
         val maxRows = if (com.novatv.app.data.PlaylistRepo.isPowerFree(this)) 80 else 24
-        for (section in sections.take(maxRows)) {
+        for (section in sections.take((maxRows - shownRows.size).coerceAtLeast(0))) {
             val items = section.items.filter { it.type != ContentType.LIVE }.shuffled(Random(shuffleSeed)).take(25)
             if (items.isEmpty()) continue
+            shownRows += section.title
 
             val header = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL

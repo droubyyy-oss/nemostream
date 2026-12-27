@@ -2,6 +2,8 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("kotlin-parcelize")
+    // Marks classes the way the CloudStream app does ($stable): 1 in 3 extensions does not start without it.
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val verName = providers.gradleProperty("APP_VERSION_NAME").orNull ?: "1.1"
@@ -69,6 +71,8 @@ android {
         buildConfig = true
     }
 
+    packaging { resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
+
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -88,6 +92,7 @@ dependencies {
         exclude(group = "org.json", module = "json") // part of Android
     }
     compileOnly("com.fasterxml.jackson.core:jackson-databind:2.13.1") // comes with the library above, but hidden from this code
+    compileOnly("com.github.Blatzar:NiceHttp:0.4.18") // the same
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.3") // same version and spelling as in the library above: Linux tells capitals apart
 
     implementation("androidx.core:core-ktx:1.13.1")
@@ -100,6 +105,18 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.8.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("androidx.activity:activity-ktx:1.9.1")
+
+    // Not used by this app itself. CloudStream carries these, and extensions expect to find them.
+    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("me.xdrop:fuzzywuzzy:1.4.0")
+    implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    implementation("androidx.compose.runtime:runtime")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.animation:animation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.12.4")
 
     // TV (Leanback)
     implementation("androidx.leanback:leanback:1.0.0")

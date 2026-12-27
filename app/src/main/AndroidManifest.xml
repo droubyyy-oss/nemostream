@@ -99,6 +99,11 @@
             android:screenOrientation="sensorLandscape" />
 
         <activity
+            android:name=".ui.CrashLogsActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity
             android:name=".ui.CustomizeActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape" />
