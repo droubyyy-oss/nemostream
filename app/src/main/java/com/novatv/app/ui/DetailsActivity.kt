@@ -256,7 +256,7 @@ class DetailsActivity : AppCompatActivity() {
                 item = (item ?: m).copy(streamUrl = links.first().url, streams = links)
                 openPlayer(m.title, links.first().url, links)
             } else {
-                Toast.makeText(this@DetailsActivity, "تعذر استخراج رابط التشغيل من هذا المصدر حالياً.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@DetailsActivity, Repo.whyNoLinks(m), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -268,7 +268,7 @@ class DetailsActivity : AppCompatActivity() {
             val links = runCatching { Repo.loadStreamLinks(ep) }.getOrDefault(emptyList()).filter { it.url.isNotBlank() }
             binding.progressMovieDetail.visibility = View.GONE
             if (links.isEmpty()) {
-                Toast.makeText(this@DetailsActivity, "تعذر استخراج رابط التشغيل من هذا المصدر حالياً.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@DetailsActivity, Repo.whyNoLinks(ep), Toast.LENGTH_LONG).show()
                 return@launch
             }
             val i = Intent(this@DetailsActivity, PlayerActivity::class.java)

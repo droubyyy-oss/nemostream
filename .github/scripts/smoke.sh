@@ -63,6 +63,19 @@ for e in Arte IPTV Nebula SimklProvider TV YouTube; do
 done
 adb shell am force-stop $PKG; sleep 2
 adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 12-home-second-start
+# The lists of the last time are there at once, extensions' channels are in Live TV, and Movies can be searched.
+adb shell input swipe 1400 850 1400 250 300; sleep 2; adb shell input swipe 1400 850 1400 250 300; sleep 3; shot 20-home-scrolled
+adb shell am start -W -n $PKG/com.novatv.app.ui.LiveTvActivity; sleep 12; shot 21-live
+adb shell am start -W -n $PKG/com.novatv.app.ui.SeriesActivity; sleep 6; shot 22-series
+adb shell am start -W -n $PKG/com.novatv.app.ui.MoviesActivity; sleep 6; shot 23-movies
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml shots/ui.xml >/dev/null
+XY=$(python3 .github/scripts/find_text.py btnMovieSearchToggle id); [ -n "$XY" ] && adb shell input tap $XY; sleep 2
+adb shell input text the; sleep 20; shot 24-movies-search
+adb logcat -d > shots/log.txt
+grep -E ' (Section|Live) *: ' shots/log.txt | tail -20
+grep -qE ' Home *: from the last time: [1-9]' shots/log.txt || { echo "::error::The saved lists were not used"; OK=0; }
+grep -qE ' Live *: [0-9]+ channels, [1-9]' shots/log.txt || { echo "::error::No channels of extensions"; OK=0; }
+grep -qE ' Section *: search: [1-9]' shots/log.txt || { echo "::error::Search in Movies found nothing"; OK=0; }
 adb logcat -d > shots/log.txt
 grep -E ' (Home|Cs3|Download) *:|PowerFree' shots/log.txt | tail -60
 [ -z "$EMPTY" ] || { echo "::error::The home page is empty"; OK=0; }

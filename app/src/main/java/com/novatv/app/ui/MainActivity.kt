@@ -107,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         setupReviews()
         observeVpnState()
         observeExtensions()
+        b.homeScroll.setOnScrollChangeListener(androidx.core.widget.NestedScrollView.OnScrollChangeListener { _, _, _, _, _ -> drawRows() })
         loadHome(forceRefresh = false)
         askLocationOnceThenLoadWeather()
         b.navLive.requestFocus()
@@ -481,7 +482,7 @@ class MainActivity : AppCompatActivity() {
             }
             showSections(sections)
             if (forceRefresh) {
-                Toast.makeText(this@MainActivity, "تم تحديث المصادر (${sections.sumOf { it.items.size }} عنصر)", Toast.LENGTH_SHORT).show()
+                Repo.summary(sections)?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show() }
             }
         }
     }
@@ -512,17 +513,39 @@ class MainActivity : AppCompatActivity() {
     private val shownRows = mutableSetOf<String>()
 
     private fun renderRows(sections: List<HomeSection>, append: Boolean = false) {
+        if (!append) { b.rowsContainer.removeAllViews(); shownRows.clear(); waitingRows.clear() }
+        val maxRows = if (com.novatv.app.data.PlaylistRepo.isPowerFree(this)) 80 else 24
+        for (section in sections) {
+            if (shownRows.size >= maxRows) break
+            if (section.items.all { it.type == ContentType.LIVE } || !shownRows.add(section.title)) continue
+            waitingRows.add(section)
+        }
+        drawRows()
+    }
+
+    /** Rows of the page that are not drawn yet. */
+    private val waitingRows = ArrayDeque<HomeSection>()
+    private val posterPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 30) }
+
+    /** Draws rows only as the user comes near them: eighty rows of posters at once made the page slow to open. */
+    private fun drawRows() {
+        if (waitingRows.isEmpty()) return
         val container = b.rowsContainer
-        if (!append) { container.removeAllViews(); shownRows.clear() }
+        val screen = resources.displayMetrics.heightPixels
+        val rowHeight = dp(270)
+        val seen = b.homeScroll.scrollY + screen - container.top
+        val wanted = (seen + 2 * screen) / rowHeight + 1
+        while (waitingRows.isNotEmpty() && container.childCount / 2 < wanted) drawRow(waitingRows.removeFirst())
+    }
+
+    private fun drawRow(section: HomeSection) {
+        val container = b.rowsContainer
         val font = ResourcesCompat.getFont(this, R.font.meme)
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
-
-        val maxRows = if (com.novatv.app.data.PlaylistRepo.isPowerFree(this)) 80 else 24
-        for (section in sections.take((maxRows - shownRows.size).coerceAtLeast(0))) {
-            val items = section.items.filter { it.type != ContentType.LIVE }.shuffled(Random(shuffleSeed)).take(25)
-            if (items.isEmpty()) continue
-            shownRows += section.title
+        run {
+            val titles = section.items.filter { it.type != ContentType.LIVE }
+            val items = titles.shuffled(Random(shuffleSeed)).take(25)
 
             val header = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -551,7 +574,7 @@ class MainActivity : AppCompatActivity() {
                     startActivity(
                         Intent(this@MainActivity, SectionListActivity::class.java)
                             .putExtra("title", section.title)
-                            .putParcelableArrayListExtra("items", ArrayList(section.items.take(400)))
+                            .putParcelableArrayListExtra("items", ArrayList(titles.take(400)))
                     )
                 }
             }
@@ -560,6 +583,7 @@ class MainActivity : AppCompatActivity() {
 
             val row = RecyclerView(this).apply {
                 layoutManager = LinearLayoutManager(this@MainActivity, LinearLayoutManager.HORIZONTAL, false)
+                setRecycledViewPool(posterPool)
                 adapter = PosterAdapter(items) { openDetails(it) }
                 clipToPadding = false
                 setPadding(dp(2), 0, dp(2), 0)

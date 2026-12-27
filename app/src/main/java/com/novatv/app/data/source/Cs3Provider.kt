@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -39,13 +40,15 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
 
     override suspend fun getHomeSections(): List<HomeSection> = withContext(ExtensionHome.threads) {
         if (!api.hasMainPage) return@withContext emptyList()
-        val limit = Semaphore(3)
+        // Some sites turn away requests that come together; their extensions ask for one row at a time.
+        val limit = Semaphore(if (api.sequentialMainPage) 1 else 3)
         coroutineScope {
-            api.mainPage.take(MAX_ROWS).map { row ->
+            api.mainPage.take(MAX_ROWS).mapIndexed { i, row ->
                 async {
                     limit.withPermit {
+                        if (i > 0 && api.sequentialMainPage) delay(api.sequentialMainPageDelay)
                         // Below the limit of the home page, so one slow row does not lose the others.
-                        withTimeoutOrNull(6_000) {
+                        withTimeoutOrNull(ROW_MS) {
                             attempt("home ${row.name}") { api.getMainPage(1, MainPageRequest(row.name, row.data, row.horizontalImages)) }
                         }?.items.orEmpty()
                     }
@@ -70,12 +73,19 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
         return MediaItem(
             id = r.url.hashCode(), title = r.name, subtitle = "", description = "",
             imageUrl = poster, backdropUrl = poster, type = typeOf(type), category = category,
-            rating = 0.0, year = "", duration = "", pageUrl = r.url, source = name
+            rating = 0.0, year = "", duration = if (typeOf(type) == ContentType.LIVE) "مباشر" else "", pageUrl = r.url, source = name
         )
     }
 
-    /** Live streams open from the details page: the live screen needs an address before anything is opened. */
-    private fun typeOf(t: TvType?) = when (t) {
+    val hasHome: Boolean get() = api.hasMainPage
+
+    private val liveOnly = api.supportedTypes.isNotEmpty() && api.supportedTypes.all { it == TvType.Live }
+
+    /** Does the site keep people out until they pass its check? */
+    val isGuarded: Boolean get() = com.lagradost.cloudstream3.network.CloudflareKiller.isGuarded(api.mainUrl)
+
+    private fun typeOf(t: TvType?) = if (liveOnly) ContentType.LIVE else when (t) {
+        TvType.Live -> ContentType.LIVE
         TvType.TvSeries, TvType.Anime, TvType.OVA, TvType.Cartoon, TvType.AsianDrama, TvType.Podcast -> ContentType.SERIES
         else -> ContentType.MOVIE
     }
@@ -93,7 +103,7 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
                 .filter { it.isNotBlank() }.joinToString("\n\n"),
             imageUrl = poster,
             backdropUrl = r.backgroundPosterUrl?.ifBlank { null } ?: poster,
-            type = if (episodes.isEmpty()) ContentType.MOVIE else ContentType.SERIES,
+            type = if (episodes.isNotEmpty()) ContentType.SERIES else if (item.type == ContentType.LIVE) ContentType.LIVE else ContentType.MOVIE,
             year = r.year?.toString() ?: item.year,
             duration = r.duration?.takeIf { it > 0 }?.let { "$it دقيقة" }.orEmpty(),
             streamUrl = "",
@@ -126,11 +136,24 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
 
         val links = Collections.synchronizedList(mutableListOf<ExtractorLink>())
         val subtitles = Collections.synchronizedList(mutableListOf<SubtitleSource>())
-        // Links arrive one by one: when the time is up, play with those already found.
-        withTimeoutOrNull(LINKS_MS) {
+        // Links arrive one by one. With none yet, wait as long as CloudStream does: the extension may be showing
+        // a check that the user has to answer. Once there is one, the slower servers get a few seconds more.
+        val work = detached.async(Dispatchers.IO) {
             attempt("links") {
                 api.loadLinks(data, false, { s -> subtitles.add(SubtitleSource(s.url, s.lang)) }, { l -> links.add(l) })
             }
+        }
+        try {
+            val end = System.currentTimeMillis() + (api.loadLinksTimeoutMs ?: LINKS_MS)
+            var firstAt = 0L
+            while (!work.isCompleted) {
+                val now = System.currentTimeMillis()
+                if (firstAt == 0L && links.isNotEmpty()) firstAt = now
+                if (now > end || firstAt > 0 && now - firstAt > MORE_LINKS_MS) break
+                delay(100)
+            }
+        } finally {
+            work.cancel()
         }
         val subs = synchronized(subtitles) { subtitles.toList() }.filter { it.url.startsWith("http") }.distinctBy { it.url }.take(MAX_SUBTITLES)
         synchronized(links) { links.toList() }
@@ -165,8 +188,10 @@ class Cs3Provider(private val api: MainAPI, override val name: String = api.name
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         val searchThreads = Dispatchers.IO.limitedParallelism(24)
         const val EPISODE = "cs3:"
-        const val MAX_ROWS = 6
+        const val MAX_ROWS = 12
+        const val ROW_MS = 25_000L
         const val MAX_SUBTITLES = 12
-        const val LINKS_MS = 45_000L
+        const val LINKS_MS = 120_000L
+        const val MORE_LINKS_MS = 8_000L
     }
 }

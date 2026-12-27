@@ -18,8 +18,12 @@ class VodAdapter(
     class VH(val b: ItemVodBinding) : RecyclerView.ViewHolder(b.root)
 
     fun submit(newItems: List<MediaItem>) {
+        val old = items
         items = newItems
-        notifyDataSetChanged()
+        // More titles at the end: what is on the screen stays as it is.
+        val grew = old.isNotEmpty() && newItems.size >= old.size && old.indices.all { old[it] === newItems[it] || old[it].pageUrl == newItems[it].pageUrl }
+        if (!grew) notifyDataSetChanged()
+        else if (newItems.size > old.size) notifyItemRangeInserted(old.size, newItems.size - old.size)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -42,7 +46,7 @@ class VodAdapter(
             holder.b.ratingBadge.visibility = View.GONE
         }
         holder.b.imgVodIcon.load(item.imageUrl.ifBlank { null }) {
-            crossfade(true)
+            crossfade(!com.novatv.app.data.UiPrefs.reduceMotion(holder.itemView.context))
             placeholder(R.drawable.ic_placeholder_logo_padded)
             error(R.drawable.ic_placeholder_logo_padded)
         }

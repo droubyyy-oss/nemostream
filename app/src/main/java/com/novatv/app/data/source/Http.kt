@@ -2,9 +2,16 @@ package com.novatv.app.data.source
 
 import android.util.Log
 import android.webkit.CookieManager
+import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.insecureApp
+import com.lagradost.cloudstream3.network.CloudflareKiller
+import com.lagradost.nicehttp.ignoreAllSSLErrors
 import com.novatv.app.data.AppConfig
+import okhttp3.Cache
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -85,22 +92,76 @@ object Http {
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private val dohClient: OkHttpClient by lazy {
-        runCatching {
-            val doh = DnsOverHttps.Builder().client(baseClient)
-                .url("https://cloudflare-dns.com/dns-query".toHttpUrl())
-                .bootstrapDnsHosts(
-                    InetAddress.getByName("1.1.1.1"),
-                    InetAddress.getByName("1.0.0.1"),
-                    InetAddress.getByName("9.9.9.9")
-                )
-                .build()
-            baseClient.newBuilder().dns(doh).build()
-        }.getOrElse { baseClient }
+    private val doh: DnsOverHttps by lazy {
+        DnsOverHttps.Builder()
+            .client(OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build())
+            .url("https://cloudflare-dns.com/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("1.1.1.1"),
+                InetAddress.getByName("1.0.0.1"),
+                InetAddress.getByName("9.9.9.9")
+            )
+            .build()
     }
 
-    val client: OkHttpClient
-        get() = if (dohEnabled) dohClient else baseClient
+    /** Secure DNS when it is on in Settings; the device's own when that is off or does not answer. */
+    private val dns = object : Dns {
+        private val known = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+        @Volatile private var pausedUntil = 0L
+
+        override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            if (!dohEnabled || now < pausedUntil) return Dns.SYSTEM.lookup(hostname)
+            known[hostname]?.let { (at, found) -> if (now - at < 120_000) return found }
+            return try {
+                doh.lookup(hostname).also { known[hostname] = now to it }
+            } catch (e: java.io.IOException) {
+                // Secure DNS itself is blocked here: do not lose seconds on every address.
+                if (System.currentTimeMillis() - now > 3_000) pausedUntil = System.currentTimeMillis() + 60_000
+                Dns.SYSTEM.lookup(hostname)
+            }
+        }
+    }
+
+    val client: OkHttpClient by lazy { baseClient.newBuilder().dns(dns).build() }
+
+    /** For posters: no cookies, and several at a time from one site. */
+    val images: OkHttpClient by lazy {
+        OkHttpClient.Builder().dns(dns)
+            .dispatcher(Dispatcher().apply { maxRequests = 48; maxRequestsPerHost = 12 })
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                chain.proceed(chain.request().newBuilder().header("User-Agent", AppConfig.userAgent()).build())
+            }
+            .build()
+    }
+
+    /**
+     * The client extensions make their requests with. The CloudStream app prepares it when it starts;
+     * without this they ran on a bare one: no secure DNS, no cache, and a failure inside an extension could close the app.
+     */
+    @OptIn(com.lagradost.cloudstream3.UnsafeSSL::class)
+    fun prepareExtensions(cacheDir: java.io.File) {
+        val ready = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                try {
+                    chain.proceed(chain.request()).also { CloudflareKiller.note(it) }
+                } catch (e: java.io.IOException) {
+                    throw e
+                } catch (t: Throwable) {
+                    throw java.io.IOException(t)
+                }
+            }
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .dns(dns)
+            .dispatcher(Dispatcher().apply { maxRequests = 128; maxRequestsPerHost = 10 })
+            .cache(Cache(java.io.File(cacheDir, "http_cache"), 50L * 1024 * 1024))
+            .build()
+        app.baseClient = ready
+        // Used only by extensions that ask for it, for sites with an expired certificate.
+        insecureApp.baseClient = ready.newBuilder().ignoreAllSSLErrors().build()
+    }
 
     fun getResponse(url: String, referer: String? = null, headers: Map<String, String> = emptyMap()): HttpResponse {
         val req = Request.Builder()

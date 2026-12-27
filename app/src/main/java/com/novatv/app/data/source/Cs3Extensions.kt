@@ -227,7 +227,11 @@ object Cs3Extensions {
                 }
                 val guarded = loaded[url].orEmpty().any { CloudflareKiller.isGuarded(it.mainUrl) }
                 Info(name, if (o.isNull("description")) "" else o.optString("description"), url, state,
-                    if (guarded) "موقعها محمي بـ Cloudflare: قد لا يظهر محتواها" else skipped[url].orEmpty(), (plugins[url] as? Plugin)?.openSettings != null)
+                    when {
+                        guarded -> "موقعها طلب تحقق Cloudflare من شبكتك الحالية: جرّب تشغيل الـ VPN أو إيقافه"
+                        loaded[url].orEmpty().any { (it as? Cs3Provider)?.hasHome == true && ExtensionHome.isEmpty(it.name) } -> "موقعها لم يرسل محتوى من شبكتك الحالية"
+                        else -> skipped[url].orEmpty()
+                    }, (plugins[url] as? Plugin)?.openSettings != null)
             }
         }.distinctBy { it.url }
     }

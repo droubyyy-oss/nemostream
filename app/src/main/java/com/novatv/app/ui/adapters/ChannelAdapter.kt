@@ -7,6 +7,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.novatv.app.R
 import com.novatv.app.data.MediaItem
+import com.novatv.app.data.source.LiveTvProvider.keyOf
 import com.novatv.app.databinding.ItemChannelBinding
 
 private const val STATE = "state"
@@ -39,7 +40,7 @@ class ChannelAdapter(
         notifyItemRangeChanged(0, itemCount, STATE)
     }
 
-    fun positionOf(url: String) = items.indexOfFirst { it.streamUrl == url }
+    fun positionOf(url: String) = items.indexOfFirst { keyOf(it) == url }
 
     // Payload updates reuse the same row view, so the remote's focus never jumps away.
     override fun onBindViewHolder(holder: VH, position: Int, payloads: MutableList<Any>) {
@@ -48,9 +49,9 @@ class ChannelAdapter(
     }
 
     private fun paint(holder: VH, ch: MediaItem) {
-        val isFav = favUrls.contains(ch.streamUrl.ifBlank { ch.pageUrl })
+        val isFav = favUrls.contains(keyOf(ch))
         holder.b.ivChannelFavIndicator.visibility = if (isFav) View.VISIBLE else View.GONE
-        val isSelected = selectedUrl.isNotBlank() && selectedUrl == ch.streamUrl
+        val isSelected = selectedUrl.isNotBlank() && selectedUrl == keyOf(ch)
         holder.b.channelItemRoot.setBackgroundResource(
             if (isSelected) R.drawable.bg_channel_selected else R.drawable.bg_channel_normal
         )
@@ -74,7 +75,7 @@ class ChannelAdapter(
         }
         paint(holder, ch)
         holder.b.channelItemRoot.setOnClickListener {
-            val again = selectedUrl.isNotBlank() && selectedUrl == ch.streamUrl
+            val again = selectedUrl.isNotBlank() && selectedUrl == keyOf(ch)
             onSelect(ch, again)
         }
         holder.b.channelItemRoot.setOnLongClickListener { onLongPress(ch); true }

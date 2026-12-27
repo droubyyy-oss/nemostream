@@ -7,7 +7,9 @@ import android.text.TextWatcher
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -23,13 +25,17 @@ import com.novatv.app.data.AppConfig
 import com.novatv.app.data.ContentType
 import com.novatv.app.data.FavoritesManager
 import com.novatv.app.data.MediaItem
+import com.novatv.app.data.source.ExtensionHome
 import com.novatv.app.data.source.Http
 import com.novatv.app.data.source.LiveCategory
 import com.novatv.app.data.source.LiveTvProvider
+import com.novatv.app.data.source.Repo
 import com.novatv.app.databinding.ActivityLiveTvBinding
 import com.novatv.app.ui.adapters.CategoryAdapter
 import com.novatv.app.ui.adapters.CategoryRow
 import com.novatv.app.ui.adapters.ChannelAdapter
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 
 class LiveTvActivity : AppCompatActivity() {
@@ -133,9 +139,9 @@ class LiveTvActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                val q = s?.toString().orEmpty().trim().lowercase()
+                val q = s?.toString().orEmpty().trim()
                 val filtered = if (q.isBlank()) currentChannels
-                else currentChannels.filter { it.title.lowercase().contains(q) }
+                else currentChannels.filter { com.novatv.app.util.TextNorm.matches(it.title, q) }
                 chAdapter.submit(filtered, favUrlSet())
             }
         })
@@ -146,7 +152,7 @@ class LiveTvActivity : AppCompatActivity() {
     /** Long press on a channel, the heart button or the red key. */
     private fun toggleFavorite(ch: MediaItem) {
         val nowFav = FavoritesManager.toggle(this, ch)
-        if (ch.streamUrl == currentChannel?.streamUrl) updateFavButton(nowFav)
+        if (currentChannel?.let(::keyOf) == keyOf(ch)) updateFavButton(nowFav)
         chAdapter.updateFavs(favUrlSet())
         val favs = FavoritesManager.getAll(this).filter { it.type == ContentType.LIVE }
         categories = categories.map { if (it.id == "fav") LiveCategory("fav", "المفضلة", favs) else it }
@@ -174,6 +180,19 @@ class LiveTvActivity : AppCompatActivity() {
             b.progressLiveTv.visibility = View.GONE
             showError("تعذر تحميل القنوات", it)
           }
+          followExtensions()
+        }
+    }
+
+    /** Channels of extensions that answer later are added without touching what is playing. */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private suspend fun followExtensions() = repeatOnLifecycle(Lifecycle.State.STARTED) {
+        ExtensionHome.arrived.sample(3_000).collect {
+            val loaded = runCatching { LiveTvProvider.loadCategories() }.getOrDefault(emptyList())
+            if (loaded.sumOf { it.channels.size } == categories.filter { it.id != "fav" }.sumOf { it.channels.size }) return@collect
+            categories = categories.filter { it.id == "fav" } + loaded
+            filterCategoryRows(b.etSearchCategory.text?.toString().orEmpty())
+            if (b.etSearchChannels.text.isNullOrBlank() && catAdapter.selectedId != "fav") selectCategory(catAdapter.selectedId)
         }
     }
 
@@ -201,7 +220,7 @@ class LiveTvActivity : AppCompatActivity() {
 
     private fun playChannelInternal(ch: MediaItem) {
         currentChannel = ch
-        chAdapter.setSelectedUrl(ch.streamUrl)
+        chAdapter.setSelectedUrl(keyOf(ch))
         b.nowPlayingTitle.text = ch.title
         b.tvLiveFsTitle.text = ch.title
         b.tvWatchingPath.text = "LIVE TV >> ${ch.category} | ${ch.title}"
@@ -213,11 +232,33 @@ class LiveTvActivity : AppCompatActivity() {
         }
         updateFavButton(FavoritesManager.isFavorite(this, ch))
 
+        resolveJob?.cancel()
+        if (ch.streamUrl.isNotBlank()) { open(ch); return }
+        // A channel of an extension: its address is asked for only now.
+        player?.stop()
+        b.livePlayerLoading.visibility = View.VISIBLE
+        resolveJob = lifecycleScope.launch {
+            val links = runCatching { Repo.loadStreamLinks(ch) }.getOrDefault(emptyList()).filter { it.url.isNotBlank() }
+            if (links.isEmpty()) {
+                b.livePlayerLoading.visibility = View.GONE
+                Toast.makeText(this@LiveTvActivity, Repo.whyNoLinks(ch), Toast.LENGTH_LONG).show()
+            } else runCatching { open(ch.copy(streamUrl = links.first().url, streams = links)) }.onFailure { showError("تعذر تشغيل القناة", it) }
+        }
+    }
+
+    private var resolveJob: Job? = null
+    private fun keyOf(ch: MediaItem) = LiveTvProvider.keyOf(ch)
+
+    private fun open(ch: MediaItem) {
         val url = ch.streamUrl
-        if (url.isBlank()) return
         b.livePlayerLoading.visibility = View.VISIBLE
 
-        val headers = ch.streams.firstOrNull { it.url == url }?.headers.orEmpty()
+        val stream = ch.streams.firstOrNull { it.url == url }
+        val hls = stream?.isHls == true || url.contains(".m3u8", true)
+        val dash = !hls && (stream?.isDash == true || url.contains(".mpd", true))
+        val headers = stream?.headers.orEmpty().let { h ->
+            if (stream?.referer.isNullOrBlank() || h.keys.any { it.equals("Referer", true) }) h else h + ("Referer" to stream!!.referer)
+        }
         val okFactory = OkHttpDataSource.Factory(Http.client)
             .setUserAgent(headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: AppConfig.userAgent())
             .setDefaultRequestProperties(mapOf("Accept" to "*/*") + headers.filterKeys { !it.equals("User-Agent", true) })
@@ -247,10 +288,10 @@ class LiveTvActivity : AppCompatActivity() {
 
         val mediaItem = ExoMediaItem.Builder()
             .setUri(Uri.parse(url))
-            .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }
+            .apply { if (hls) setMimeType(MimeTypes.APPLICATION_M3U8) else if (dash) setMimeType(MimeTypes.APPLICATION_MPD) }
             .build()
 
-        if (url.contains(".m3u8", true)) {
+        if (hls) {
             exo.setMediaSource(HlsMediaSource.Factory(okFactory).setAllowChunklessPreparation(true).createMediaSource(mediaItem))
         } else {
             exo.setMediaSource(DefaultMediaSourceFactory(this).setDataSourceFactory(okFactory).createMediaSource(mediaItem))
@@ -266,7 +307,7 @@ class LiveTvActivity : AppCompatActivity() {
     /** Moves to the previous/next channel in the current category. */
     private fun zap(step: Int) {
         if (currentChannels.isEmpty()) return
-        val idx = currentChannels.indexOfFirst { it.streamUrl == currentChannel?.streamUrl }
+        val idx = currentChannels.indexOfFirst { ch -> currentChannel?.let(::keyOf) == keyOf(ch) }
         val next = currentChannels[((if (idx < 0) 0 else idx + step) + currentChannels.size) % currentChannels.size]
         playChannel(next)
         val num = currentChannels.indexOf(next) + 1
@@ -292,7 +333,7 @@ class LiveTvActivity : AppCompatActivity() {
     private fun showTopBar() {
         hideRatioBar()
         val ch = currentChannel ?: return
-        val num = currentChannels.indexOfFirst { it.streamUrl == ch.streamUrl } + 1
+        val num = currentChannels.indexOfFirst { keyOf(it) == keyOf(ch) } + 1
         flashFsBar(if (num > 0) "$num  •  ${ch.title}" else ch.title, 6000)
         b.btnLiveFsExit.requestFocus()
     }
@@ -356,7 +397,7 @@ class LiveTvActivity : AppCompatActivity() {
 
     /** Back from full screen: the remote returns to the channel that is playing. */
     private fun focusCurrentChannel() {
-        val url = currentChannel?.streamUrl ?: return
+        val url = currentChannel?.let(::keyOf) ?: return
         val pos = chAdapter.positionOf(url)
         if (pos < 0) { b.channelsRecycler.requestFocus(); return }
         b.channelsRecycler.scrollToPosition(pos)
@@ -468,9 +509,10 @@ class LiveTvActivity : AppCompatActivity() {
 
     private fun favUrlSet(): Set<String> =
         FavoritesManager.getAll(this).filter { it.type == ContentType.LIVE }
-            .map { it.streamUrl.ifBlank { it.pageUrl } }.toSet()
+            .map(::keyOf).toSet()
 
     private fun releasePlayer() {
+        resolveJob?.cancel()
         player?.release()
         player = null
     }

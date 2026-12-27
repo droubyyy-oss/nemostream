@@ -4,6 +4,8 @@ package com.novatv.app.util
 object TextNorm {
     private val diacritics = Regex("[\\u064B-\\u0652\\u0670\\u0640]")
 
+    private val spaces = Regex("\\s+")
+
     fun normalize(s: String): String = s.lowercase()
         .replace(diacritics, "")
         .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ٱ', 'ا')
@@ -11,7 +13,7 @@ object TextNorm {
         .replace('ى', 'ي')
         .replace('ؤ', 'و')
         .replace('ئ', 'ي')
-        .replace(Regex("\\s+"), " ")
+        .replace(spaces, " ")
         .trim()
 
     /** True when every word of the query appears in the text ("جزي مباشر" matches "الجزيرة مباشر"). */

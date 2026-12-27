@@ -112,20 +112,13 @@
                     </ImageView>
                 </FrameLayout>
             </LinearLayout>
-            <ScrollView
-                android:id="@+id/seriesCatScrollView"
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/seriesCatList"
                 android:scrollbars="none"
+                android:clipToPadding="false"
                 android:descendantFocusability="afterDescendants"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:fillViewport="true">
-                <LinearLayout
-                    android:orientation="vertical"
-                    android:id="@+id/seriesCatList"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-                </LinearLayout>
-            </ScrollView>
+                android:layout_height="match_parent" />
         </LinearLayout>
         <View
             android:layout_width="8dp"

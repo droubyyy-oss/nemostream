@@ -57,6 +57,8 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // This is the build everyone installs: Android runs a debuggable app much slower.
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
         }
     }

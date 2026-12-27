@@ -136,34 +136,42 @@ object Repo {
         runCatching { LiveTvProvider.sections() }.getOrDefault(emptyList())
     }
 
-    suspend fun getMoviesBySource(forceRefresh: Boolean = false): Map<String, List<MediaItem>> = withContext(Dispatchers.Default) {
-        val sections = homeSections(forceRefresh)
-        val grouped = linkedMapOf<String, MutableList<MediaItem>>()
-        for (sec in sections) {
-            for (item in sec.items) {
-                if (item.type == ContentType.MOVIE || item.type == ContentType.KIDS) {
-                    grouped.getOrPut(if (groupByCategory) item.category else item.source) { mutableListOf() }.add(item)
-                }
-            }
+    /** The same title is often in several rows; it is counted and listed once. */
+    fun keyOf(m: MediaItem) = m.pageUrl.ifBlank { m.streamUrl }.ifBlank { "${m.source}:${m.title}" }
+
+    val MOVIES = setOf(ContentType.MOVIE, ContentType.KIDS)
+    val SERIES = setOf(ContentType.SERIES)
+
+    /** Titles of these types that are here by now, by category (or by source). */
+    suspend fun titles(types: Set<ContentType>): Map<String, List<MediaItem>> = withContext(Dispatchers.Default) {
+        val sections = homeSections()
+        val grouped = linkedMapOf<String, LinkedHashMap<String, MediaItem>>()
+        val byCategory = groupByCategory
+        for (sec in sections) for (item in sec.items) {
+            if (item.type in types) grouped.getOrPut(if (byCategory) item.category else item.source) { linkedMapOf() }.putIfAbsent(keyOf(item), item)
         }
-        grouped.mapValues { (_, list) -> list.distinctBy { it.pageUrl.ifBlank { it.title } } }
+        grouped.mapValues { it.value.values.toList() }
     }
 
-    suspend fun getSeriesBySource(forceRefresh: Boolean = false): Map<String, List<MediaItem>> = withContext(Dispatchers.Default) {
-        val sections = homeSections(forceRefresh)
-        val grouped = linkedMapOf<String, MutableList<MediaItem>>()
-        for (sec in sections) {
-            for (item in sec.items) {
-                if (item.type == ContentType.SERIES) {
-                    grouped.getOrPut(if (groupByCategory) item.category else item.source) { mutableListOf() }.add(item)
-                }
-            }
-        }
-        grouped.mapValues { (_, list) -> list.distinctBy { it.pageUrl.ifBlank { it.title } } }
+    /** What the last update brought, counted exactly as the Movies, Series and Live pages count it. */
+    suspend fun summary(sections: List<HomeSection>): String? = withContext(Dispatchers.Default) {
+        val all = sections.flatMap { it.items }
+        val movies = all.filter { it.type in MOVIES }.distinctBy(::keyOf).size
+        val series = all.filter { it.type in SERIES }.distinctBy(::keyOf).size
+        val live = runCatching { LiveTvProvider.loadCategories() }.getOrDefault(emptyList()).flatMap { it.channels }.distinctBy(LiveTvProvider::keyOf).size
+        if (movies + series + live == 0) return@withContext null
+        val waiting = if (powerFree) ExtensionHome.waiting else 0
+        "تم التحديث: $movies فيلم، $series مسلسل، $live قناة" + if (waiting > 0) "\nباقي $waiting مصدر لم يرد بعد، يُضاف محتواه تلقائيًا" else ""
     }
+
+    /** Why a title would not open, when the app knows. */
+    fun whyNoLinks(item: MediaItem): String =
+        if ((providerOf(item) as? Cs3Provider)?.isGuarded == true)
+            "الموقع طلب تحقق Cloudflare. إذا ظهرت نافذة التحقق أكملها ثم أعد المحاولة، أو جرّب تشغيل الـ VPN أو إيقافه."
+        else "تعذر استخراج رابط التشغيل من هذا المصدر حالياً."
 
     suspend fun loadDetails(item: MediaItem): MediaItem {
-        if (item.type == ContentType.LIVE) return item
+        if (item.type == ContentType.LIVE && item.streamUrl.isNotBlank()) return item
         val p = providerOf(item) ?: return item
         return runCatching { p.loadDetails(item) }.getOrDefault(item)
     }

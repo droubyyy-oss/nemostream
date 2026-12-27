@@ -253,10 +253,9 @@ class SettingsActivity : AppCompatActivity() {
         Toast.makeText(this, "جاري التحديث...", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             LiveTvProvider.clearCache()
-            val live = runCatching { LiveTvProvider.loadCategories(forceRefresh = true) }.getOrDefault(emptyList())
-                .firstOrNull()?.channels?.size ?: 0
-            val count = live + runCatching { Repo.homeSections(forceRefresh = true) }.getOrDefault(emptyList()).sumOf { it.items.size }
-            val msg = if (count > 0) "تم التحديث ($count عنصر)" else "تعذر الوصول للمصادر — جرّب تفعيل VPN"
+            runCatching { LiveTvProvider.loadCategories(forceRefresh = true) }
+            val msg = Repo.summary(runCatching { Repo.homeSections(forceRefresh = true) }.getOrDefault(emptyList()))
+                ?: "تعذر الوصول للمصادر — جرّب تفعيل VPN"
             Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
         }
     }

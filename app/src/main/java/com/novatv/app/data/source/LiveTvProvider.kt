@@ -41,7 +41,26 @@ object LiveTvProvider {
         com.novatv.app.data.PlaylistRepo.clearCache()
     }
 
-    suspend fun loadCategories(forceRefresh: Boolean = false): List<LiveCategory> = withContext(Dispatchers.IO) {
+    /** One channel, whichever list it came from. Channels of extensions get their address only when they are opened. */
+    fun keyOf(ch: MediaItem) = ch.streamUrl.ifBlank { ch.pageUrl }
+
+    /** The app's own channels, then those of the extensions that have answered by now. */
+    suspend fun loadCategories(forceRefresh: Boolean = false): List<LiveCategory> {
+        val own = ownCategories(forceRefresh)
+        if (com.novatv.app.data.PlaylistRepo.active(com.novatv.app.NovaApp.instance) != null) return own
+        return withContext(Dispatchers.Default) {
+            val rows = Repo.extensionSections()
+                .map { it.copy(items = it.items.filter { m -> m.type == ContentType.LIVE }.distinctBy(::keyOf)) }
+                .filter { it.items.isNotEmpty() }
+            if (rows.isEmpty()) return@withContext own
+            val all = (own.firstOrNull { it.id == "all" }?.channels.orEmpty() + rows.flatMap { it.items }).distinctBy(::keyOf)
+            android.util.Log.i("Live", "${all.size} channels, ${rows.size} lists of extensions")
+            listOf(LiveCategory("all", "كل القنوات", all)) + own.filter { it.id != "all" } +
+                rows.map { LiveCategory("ext:${it.title}", it.title, it.items) }
+        }
+    }
+
+    private suspend fun ownCategories(forceRefresh: Boolean = false): List<LiveCategory> = withContext(Dispatchers.IO) {
         if (!forceRefresh) {
             cachedCategories?.let { return@withContext familyFiltered(it) }
         }
@@ -66,13 +85,13 @@ object LiveTvProvider {
         cats.map { it.copy(channels = com.novatv.app.util.ContentFilter.apply(it.channels)) }
 
     suspend fun sections(): List<HomeSection> {
-        val cats = loadCategories()
+        val cats = ownCategories()
         return cats.filter { it.channels.isNotEmpty() }.map { HomeSection(it.name, it.channels.take(30)) }
     }
 
     suspend fun search(query: String): List<MediaItem> {
         if (query.isBlank()) return emptyList()
-        val all = loadCategories().flatMap { it.channels }.distinctBy { it.streamUrl }
+        val all = loadCategories().flatMap { it.channels }.distinctBy(::keyOf)
         return all.filter { com.novatv.app.util.TextNorm.matches(it.title, query) }.take(80)
     }
 
