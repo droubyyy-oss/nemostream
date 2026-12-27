@@ -23,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -43,6 +44,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import kotlin.random.Random
 
 /**
  * Downloads and runs the .cs3 extensions listed by a CloudStream repo.json.
@@ -295,7 +297,7 @@ object Cs3Extensions {
 
     /** Downloads what is missing, several at a time, then starts the extensions one by one. */
     private suspend fun install(link: String, entries: List<Entry>) {
-        val limit = Semaphore(10)
+        val limit = Semaphore(4)
         val files = coroutineScope {
             entries.filterNot { isRemoved(it.url) || isDisabled(it.url) }.distinctBy { it.hash.ifBlank { it.url } }.map { e ->
                 async {
@@ -373,7 +375,7 @@ object Cs3Extensions {
     private fun safeName(e: Entry) =
         e.name.replace(Regex("[^A-Za-z0-9._-]"), "_") + "-" + Integer.toHexString(e.url.hashCode())
 
-    private fun fileOf(e: Entry): File {
+    private suspend fun fileOf(e: Entry): File {
         val safe = safeName(e)
         val file = File(folder, "$safe-${e.version}.cs3")
         if (file.exists()) return file
@@ -389,8 +391,24 @@ object Cs3Extensions {
         return file
     }
 
-    private fun fetch(url: String): ByteArray =
+    /** GitHub turns away some requests when many files are asked for at once: wait and ask again. */
+    private suspend fun fetch(url: String): ByteArray {
+        var wait = 1_000L
+        repeat(RETRIES) {
+            try { return fetchOnce(url) } catch (e: BusyException) { Log.i(TAG, "$url: ${e.message}, again in $wait ms") }
+            catch (e: java.io.IOException) { Log.i(TAG, "$url: $e, again in $wait ms") }
+            delay(wait + Random.nextLong(1_000))
+            wait *= 2
+        }
+        return fetchOnce(url)
+    }
+
+    private class BusyException(message: String) : Exception(message)
+    private const val RETRIES = 4
+
+    private fun fetchOnce(url: String): ByteArray =
         client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { resp ->
+            if (resp.code == 429 || resp.code >= 500) throw BusyException("HTTP ${resp.code}")
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             resp.body?.bytes() ?: error("empty file")
         }

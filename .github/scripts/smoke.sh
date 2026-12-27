@@ -51,6 +51,11 @@ tap "المستودعات والإضافات (Repository)" && sleep 6 && shot 5-
   adb shell input swipe 1200 400 1200 1000 200 && sleep 1 && tap "تشغيل الـ Repository" && sleep 4 && shot 10-repo-off &&
   tap "تشغيل الـ Repository" && sleep 8 && shot 11-repo-on || OK=0
 [ $OK = 1 ] || shot failed-step
+# Every extension of the test repo must have started.
+adb logcat -d > shots/log.txt
+for e in Arte IPTV Nebula SimklProvider TV YouTube; do
+  grep -q "STARTED $e:" shots/log.txt || { echo "::error::$e did not start"; OK=0; }
+done
 adb shell am force-stop $PKG; sleep 2
 adb shell am start -W -n $PKG/com.novatv.app.ui.SplashActivity; sleep 25; shot 12-home-second-start
 adb logcat -d > shots/log.txt
