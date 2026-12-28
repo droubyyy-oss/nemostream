@@ -112,12 +112,57 @@ class MainActivity : AppCompatActivity() {
         askLocationOnceThenLoadWeather()
         b.navLive.requestFocus()
         CrashReporter.showIfCrashed(this)
+        com.novatv.app.data.Downloads.carryOn()
+    }
+
+    // ---------- What the owner says: maintenance, a message, a new version ----------
+
+    private val installer = AppInstaller(this)
+    private var askedAt = 0L
+    private var closed: AjDialog.Handle? = null
+
+    private fun askOwner() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (askedAt > 0 && now - askedAt < 15 * 60_000 && closed == null) return
+        val first = askedAt == 0L
+        askedAt = now
+        lifecycleScope.launch {
+            val c = com.novatv.app.data.RemoteConfig.load(this@MainActivity)
+            if (c != null) {
+                closed?.dismiss(); closed = null
+                if (c.maintenance != null) {
+                    closed = AjDialog.message(this@MainActivity, "التطبيق تحت الصيانة", c.maintenance, primary = "إعادة المحاولة", secondary = "خروج",
+                        icon = R.drawable.ic_nav_info, onPrimary = { askOwner() }, onSecondary = { finishAffinity() }).also {
+                        it.dialog.setCancelable(false)
+                        it.binding.ajDialogClose.visibility = View.GONE
+                    }
+                    return@launch
+                }
+                val n = c.notice
+                if (n != null && com.novatv.app.data.RemoteConfig.isNew(this@MainActivity, n)) {
+                    com.novatv.app.data.RemoteConfig.seen(this@MainActivity, n)
+                    val link = n.url.isNotEmpty() && n.button.isNotBlank()
+                    AjDialog.message(this@MainActivity, n.title, n.message, primary = if (link) n.button else "حسناً", secondary = if (link) "إغلاق" else null,
+                        icon = R.drawable.ic_whats_new_sparkle, onPrimary = {
+                            if (link) runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(n.url))) }
+                        })
+                    return@launch
+                }
+            }
+            if (!first) return@launch
+            val newest = runCatching { com.novatv.app.data.AppReleases.list().firstOrNull() }.getOrNull() ?: return@launch
+            if (!newest.isNewer || com.novatv.app.data.RemoteConfig.skippedUpdate(this@MainActivity) == newest.version) return@launch
+            AjDialog.message(this@MainActivity, "نسخة جديدة: v${newest.version}", "عندك v${com.novatv.app.BuildConfig.VERSION_NAME}. بدك تحدّث الآن؟\nقوائمك وإعداداتك بتضل.",
+                primary = "تحديث", secondary = "لاحقاً", icon = R.drawable.ic_download_cloud, onPrimary = { installer.ask(newest) },
+                onSecondary = { com.novatv.app.data.RemoteConfig.skipUpdate(this@MainActivity, newest.version) })
+        }
     }
 
     override fun onResume() {
         super.onResume()
         if (appliedTheme != ThemeManager.current(this) || appliedScale != ThemeManager.scaleIndex(this)) { recreate(); return }
         clockHandler.postDelayed(clockRunnable, 15_000L)
+        askOwner()
         applyHomePrefs()
         if (Repo.changedByUser) { Repo.changedByUser = false; loadHome(false) }
     }
@@ -262,11 +307,12 @@ class MainActivity : AppCompatActivity() {
         b.btnHomeWhatsNew.setOnClickListener {
             AjDialog.message(
                 this, "ما الجديد في الجود+",
-                "• واجهة جديدة بالكامل بهوية الجود+ و 3 تصاميم\n" +
-                    "• إضافة اشتراكك (Xtream Codes أو M3U) والتبديل بين القوائم\n" +
-                    "• المشغّل يجرب رابطاً آخر تلقائياً إذا فشل الأول\n" +
-                    "• حماية أبوية بقفل الأقسام برمز سري\n" +
-                    "• VPN مدمج و DNS آمن",
+                "• تنزيل الأفلام والحلقات للمشاهدة بدون إنترنت\n" +
+                    "• تحديث التطبيق من داخله، واختيار أي نسخة من الإعدادات\n" +
+                    "• صوت AC3 و DTS على الأجهزة اللي ما بتدعمه\n" +
+                    "• اشتراكات Stalker / MAG، وسيرفرات احتياطية لاشتراك Xtream\n" +
+                    "• اسحب على الشاشة للتحكم بالسطوع والصوت\n" +
+                    "• الجود+ كواجهة رئيسية للتلفزيون",
                 icon = R.drawable.ic_whats_new_sparkle
             )
         }

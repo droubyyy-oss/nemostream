@@ -31,6 +31,13 @@ class SettingsAdapter(
         notifyDataSetChanged()
     }
 
+    /** The same cards with new text: redraws only those that changed. */
+    fun update(newItems: List<SettingRow>) {
+        val old = items
+        items = newItems
+        newItems.forEachIndexed { i, r -> if (old.getOrNull(i) != r) notifyItemChanged(i, r) }
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val b = ItemSettingBinding.inflate(LayoutInflater.from(parent.context), parent, false)
         return VH(b)

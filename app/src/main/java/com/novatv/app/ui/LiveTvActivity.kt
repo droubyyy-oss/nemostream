@@ -249,7 +249,15 @@ class LiveTvActivity : AppCompatActivity() {
     private var resolveJob: Job? = null
     private fun keyOf(ch: MediaItem) = LiveTvProvider.keyOf(ch)
 
+    /** The same channel on the subscription's spare servers, still to try. */
+    private var mirrors: List<String> = emptyList()
+
     private fun open(ch: MediaItem) {
+        mirrors = com.novatv.app.data.PlaylistRepo.mirrors(this, ch.streamUrl) - ch.streamUrl
+        start(ch)
+    }
+
+    private fun start(ch: MediaItem) {
         val url = ch.streamUrl
         b.livePlayerLoading.visibility = View.VISIBLE
 
@@ -263,11 +271,12 @@ class LiveTvActivity : AppCompatActivity() {
             .setUserAgent(headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: AppConfig.userAgent())
             .setDefaultRequestProperties(mapOf("Accept" to "*/*") + headers.filterKeys { !it.equals("User-Agent", true) })
 
-        val exo = player ?: ExoPlayer.Builder(this)
+        val exo = player ?: ExoPlayer.Builder(this, com.novatv.app.util.Streams.renderers(this))
             .setLoadControl(com.novatv.app.util.PlayerTuning.loadControl(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(okFactory))
             .build().also { p ->
                 player = p
+                com.novatv.app.util.Streams.watchAudio(p) { Toast.makeText(this, "صيغة صوت هذه القناة غير مدعومة", Toast.LENGTH_LONG).show() }
                 b.livePlayerView.player = p
                 p.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -277,6 +286,14 @@ class LiveTvActivity : AppCompatActivity() {
 
                     override fun onPlayerError(error: PlaybackException) {
                         b.livePlayerLoading.visibility = View.GONE
+                        val now = currentChannel
+                        val next = mirrors.firstOrNull()
+                        if (now != null && next != null) {
+                            mirrors = mirrors.drop(1)
+                            com.novatv.app.data.PlaylistRepo.doubtServer()
+                            runCatching { start(now.copy(streamUrl = next)) }
+                            return
+                        }
                         Toast.makeText(
                             this@LiveTvActivity,
                             "تعذر تشغيل القناة حالياً — جرّب قناة أخرى أو فعّل VPN",
@@ -406,6 +423,12 @@ class LiveTvActivity : AppCompatActivity() {
                 ?: b.channelsRecycler.requestFocus()
         }
     }
+
+    /** Full screen: brightness and volume by sliding. */
+    private val swipe by lazy { com.novatv.app.util.SwipeControls(this) { isFullscreen && !b.livePlayerView.isControllerFullyVisible && b.liveRatioScroll.visibility != View.VISIBLE } }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
+        swipe.handle(ev) { super.dispatchTouchEvent(it) } || super.dispatchTouchEvent(ev)
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action != android.view.KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)

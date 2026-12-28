@@ -19,6 +19,9 @@ import coil.imageLoader
 import com.novatv.app.BuildConfig
 import com.novatv.app.R
 import com.novatv.app.data.AppConfig
+import com.novatv.app.data.AppReleases
+import com.novatv.app.data.Downloads
+import com.novatv.app.data.RemoteConfig
 import com.novatv.app.data.FavoritesManager
 import com.novatv.app.data.PlaylistRepo
 import com.novatv.app.data.PowerFreeLinks
@@ -128,8 +131,10 @@ class SettingsActivity : AppCompatActivity() {
                     R.drawable.ic_tv_input, if (UiPrefs.liveView(this) == 1) "رسيفر" else "كلاسيكي", true, isNew = true),
                 SettingRow("favorites", "المفضلة", "عدد العناصر المحفوظة: $favCount",
                     R.drawable.ic_nav_heart, if (favCount > 0) "مسح" else "فارغة", favCount > 0),
+                SettingRow("downloads", "التنزيلات", "أفلام وحلقات محفوظة على الجهاز للمشاهدة بدون إنترنت",
+                    R.drawable.ic_download_cloud, "فتح", true, isNew = true),
                 SettingRow("dlnet", "شبكة تحميل الأفلام والمسلسلات", UiPrefs.downloadNetLabels[UiPrefs.downloadNet(this)],
-                    R.drawable.ic_download_cloud, listOf("الكل", "واي فاي", "بيانات")[UiPrefs.downloadNet(this)], true),
+                    R.drawable.ic_download_cloud, listOf("الكل", "واي فاي")[UiPrefs.downloadNet(this)], true),
                 SettingRow("family", "الوضع العائلي (تخطي المشاهد +18)",
                     if (family) "مفعّل: فلترة المحتوى المخصص للبالغين" else "معطّل: عرض جميع المحتويات والقنوات",
                     R.drawable.ic_lock, if (family) "مفعّل" else "معطّل", family),
@@ -139,16 +144,22 @@ class SettingsActivity : AppCompatActivity() {
                 SettingRow("playlists", "إدارة وتبديل قوائم التشغيل",
                     "القائمة النشطة: " + (pl?.name ?: "المحتوى المجاني الكامل") + " • التبديل أو الحذف",
                     R.drawable.ic_playlist, "القوائم", true),
-                SettingRow("addpl", "إضافة قائمة تشغيل جديدة", "Xtream Codes، رابط M3U، كود التفعيل السريع",
+                SettingRow("addpl", "إضافة قائمة تشغيل جديدة", "Xtream Codes، Stalker / MAG، رابط M3U",
                     R.drawable.ic_customize, "جديد +", true, isNew = pl == null),
                 SettingRow("repo", "المستودعات والإضافات (Repository)", "إضافة رابط خاص، وعرض أو حذف الـ Extensions المثبّتة",
                     R.drawable.ic_nav_sources, if (repoCount > 0) "$repoCount خاص" else "إضافة +", true),
                 SettingRow("sync", "تحديث القنوات والاشتراك", "مزامنة مع السيرفر وسحب أحدث القنوات والأفلام والمسلسلات",
                     R.drawable.ic_refresh, "مزامنة", true),
-                SettingRow("subinfo", "تفاصيل الاشتراك الحالي", pl?.let { "${it.name} • ${if (it.isXtream) "Xtream Codes API" else "M3U"}" } ?: "القائمة النشطة: المحتوى المجاني الكامل",
+                SettingRow("subinfo", "تفاصيل الاشتراك الحالي", pl?.let { "${it.name} • ${it.kind}" } ?: "القائمة النشطة: المحتوى المجاني الكامل",
                     R.drawable.ic_nav_info, if (pl != null) "نشط" else "—", pl != null),
                 SettingRow("update", "التحقق من تحديث التطبيق", "الإصدار المثبّت: v${BuildConfig.VERSION_NAME} • يدعم أندرويد 7.0+",
                     R.drawable.ic_refresh, "v${BuildConfig.VERSION_NAME}", true),
+                SettingRow("versions", "كل النسخ (Releases)", "اختر أي نسخة منشورة وثبّتها، حتى لو كانت أقدم",
+                    R.drawable.ic_download_cloud, "اختيار", true, isNew = true),
+                SettingRow("home", "الجود+ كواجهة رئيسية", if (AppsActivity.isHome(this)) "متاح كواجهة رئيسية • اضغط لاختيارها أو إيقافها" else "يفتح التطبيق مع زر Home بدل واجهة الجهاز",
+                    R.drawable.ic_tv_input, if (AppsActivity.isHome(this)) "مفعّل" else "معطّل", AppsActivity.isHome(this)),
+                SettingRow("apps", "تطبيقات الجهاز", "فتح أي تطبيق مثبّت على جهازك",
+                    R.drawable.ic_nav_sources, "فتح", true),
                 SettingRow("about", "حول التطبيق (الجود+)", "مشغّل الوسائط الذكي لأجهزة التلفزيون والشاشات",
                     R.drawable.ic_nav_info, "الجود+", true),
                 SettingRow("cache", "تنظيف الذاكرة المؤقتة (الكاش)", "تحرير مساحة التخزين وتحسين سرعة التطبيق وأدائه",
@@ -195,7 +206,7 @@ class SettingsActivity : AppCompatActivity() {
                 UiPrefs.setLiveFormat(this, it); LiveTvProvider.clearCache(); refreshRows()
             }
             "lview" -> choose(row.title, UiPrefs.liveViewLabels, UiPrefs.liveView(this)) { UiPrefs.setLiveView(this, it); refreshRows() }
-            "dlnet" -> choose(row.title, UiPrefs.downloadNetLabels, UiPrefs.downloadNet(this)) { UiPrefs.setDownloadNet(this, it); refreshRows() }
+            "dlnet" -> choose(row.title, UiPrefs.downloadNetLabels, UiPrefs.downloadNet(this)) { UiPrefs.setDownloadNet(this, it); Downloads.networkChanged(); refreshRows() }
             "family" -> choose(row.title, listOf("معطّل — عرض جميع المحتويات والقنوات", "مفعّل — فلترة المحتوى المخصص للبالغين"),
                 if (UiPrefs.familyMode(this)) 1 else 0) { UiPrefs.setFamilyMode(this, it == 1); ExtensionHome.forget(); Repo.clearCache(); Repo.changedByUser = true; refreshRows() }
             "autonext" -> choose(row.title, listOf("مفعّل — الانتقال تلقائياً للحلقة التالية", "معطّل — التوقف عند انتهاء الحلقة"),
@@ -206,19 +217,27 @@ class SettingsActivity : AppCompatActivity() {
             }
             "playlists" -> ParentalLock.require(this, ParentalLock.Section.PLAYLISTS) { PlaylistUi.manager(this, lifecycleScope) { refreshRows() } }
             "crashes" -> startActivity(Intent(this, CrashLogsActivity::class.java))
-            "support" -> { /* WhatsApp link will be added later */ }
+            "support" -> openSupport()
             "sync" -> refreshContent()
             "subinfo" -> PlaylistUi.subscription(this)
-            "update" -> AjDialog.message(this, "التحقق من تحديث التطبيق",
-                "الإصدار المثبّت: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\nالحد الأدنى المدعوم: Android 7.0+\n\nأنت تستخدم آخر إصدار متاح على هذا الجهاز.",
-                icon = R.drawable.ic_refresh)
+            "update" -> checkUpdate()
+            "versions" -> startActivity(Intent(this, VersionsActivity::class.java))
+            "downloads" -> startActivity(Intent(this, DownloadsActivity::class.java))
+            "apps" -> startActivity(Intent(this, AppsActivity::class.java))
+            "home" -> if (AppsActivity.isHome(this)) {
+                AjDialog.menu(this, row.title, listOf("اختيار الواجهة الرئيسية", "إيقاف — الرجوع لواجهة الجهاز"), R.drawable.ic_tv_input) {
+                    if (it == 0) AppsActivity.chooseHome(this) else { AppsActivity.setHome(this, false); refreshRows() }
+                }
+            } else AjDialog.confirm(this, row.title,
+                "بعد التفعيل اختر \"الجود+\" من القائمة اللي بتطلع. باقي تطبيقاتك بتلاقيها في: الإعدادات ← تطبيقات الجهاز، وبتقدر توقفها من هون بأي وقت.",
+                "تفعيل", { AppsActivity.setHome(this, true); refreshRows(); AppsActivity.chooseHome(this) }, R.drawable.ic_tv_input)
             "about" -> AjDialog.message(this, "الجود+ ALJOUD+",
                     "مشغّل الوسائط الذكي لأجهزة التلفزيون والشاشات\n" +
                         "الإصدار: v${BuildConfig.VERSION_NAME}\n\n" +
                         "• محرك تشغيل سريع وبدء لحظي للقنوات والأفلام\n" +
                         "• دعم أندرويد 7.0 فما فوق\n" +
                         "• تنقّل متكامل وسلس بريموت التلفزيون\n" +
-                        "• يدعم الروابط المباشرة، Xtream Codes و M3U\n\n" +
+                        "• يدعم الروابط المباشرة، Xtream Codes و Stalker و M3U\n\n" +
                         "جميع الحقوق محفوظة © 2026"
                 , "إغلاق", icon = R.drawable.ic_nav_info)
             "cache" -> AjDialog.confirm(this, row.title, "حذف الصور والقوائم المخزّنة؟ (المفضلة والإعدادات ما بتنحذف)",
@@ -246,6 +265,28 @@ class SettingsActivity : AppCompatActivity() {
                 val go = { startActivity(Intent(this, ParentalActivity::class.java)) }
                 if (ParentalLock.hasPin(this)) ParentalLock.askPin(this, "الحماية الأبوية", go) else go()
             }
+        }
+    }
+
+    private val installer = AppInstaller(this)
+
+    private fun checkUpdate() {
+        Toast.makeText(this, "جاري التحقق...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val newest = runCatching { AppReleases.list().firstOrNull() }
+                .onFailure { Toast.makeText(this@SettingsActivity, if (it is IllegalStateException) it.message else "تعذر الاتصال، تأكد من الإنترنت", Toast.LENGTH_LONG).show() }
+                .getOrNull() ?: return@launch
+            if (newest.isNewer) installer.ask(newest)
+            else AjDialog.message(this@SettingsActivity, "التحقق من تحديث التطبيق", "عندك آخر إصدار: v${BuildConfig.VERSION_NAME}", icon = R.drawable.ic_refresh)
+        }
+    }
+
+    private fun openSupport() {
+        lifecycleScope.launch {
+            val number = RemoteConfig.load(this@SettingsActivity)?.whatsapp.orEmpty()
+            if (number.isEmpty()) { Toast.makeText(this@SettingsActivity, "رقم الدعم غير متوفر حالياً", Toast.LENGTH_SHORT).show(); return@launch }
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/$number"))) }
+                .onFailure { AjDialog.message(this@SettingsActivity, "الدعم الفني (واتساب)", "+$number", icon = R.drawable.ic_nav_info) }
         }
     }
 

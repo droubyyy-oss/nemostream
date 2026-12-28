@@ -20,7 +20,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -28,10 +27,12 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import com.novatv.app.R
-import com.novatv.app.data.AppConfig
+import com.novatv.app.data.Downloads
 import com.novatv.app.data.PlayQueue
 import com.novatv.app.data.StreamSource
 import com.novatv.app.databinding.ActivityPlayerBinding
+import com.novatv.app.util.Streams
+import com.novatv.app.util.SwipeControls
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -335,6 +336,12 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- remote keys
 
+    /** Brightness and volume by sliding, while the controls are hidden. */
+    private val swipe by lazy { SwipeControls(this) { !binding.playerView.isControllerFullyVisible } }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
+        swipe.handle(ev) { super.dispatchTouchEvent(it) } || super.dispatchTouchEvent(ev)
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val pv = binding.playerView
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -422,7 +429,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun initializePlayer() {
         if (sources.isEmpty()) return
-        val exo = ExoPlayer.Builder(this)
+        val exo = ExoPlayer.Builder(this, Streams.renderers(this))
             .setLoadControl(com.novatv.app.util.PlayerTuning.loadControl(this))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -472,6 +479,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         })
+        Streams.watchAudio(exo) { Toast.makeText(this, "صيغة الصوت في هذا الرابط غير مدعومة، جرّب سيرفر آخر", Toast.LENGTH_LONG).show() }
         player = exo
         playCurrentSource(exo)
     }
@@ -484,58 +492,25 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun buildMediaSource(src: StreamSource): MediaSource {
-        val url = src.url
-        val headers = buildMap {
-            put("Accept", "*/*")
-            put("Referer", src.referer.ifBlank { guessReferer(url) })
-            putAll(src.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
+        if (src.url.startsWith(Downloads.SCHEME)) {
+            val item = Downloads.playable(src.url.removePrefix(Downloads.SCHEME), !skipSubtitles)
+            if (item != null) return DefaultMediaSourceFactory(Downloads.offline()).createMediaSource(item)
         }
-        val userAgent = src.headers.entries
-            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-            ?: AppConfig.userAgent()
-
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(userAgent)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20000)
-            .setReadTimeoutMs(30000)
-            .setDefaultRequestProperties(headers)
-
-        val lower = url.lowercase()
+        val httpFactory = Streams.http(src)
         val subtitles = if (skipSubtitles) emptyList() else src.subtitles
+        val mime = Streams.mimeOf(src)
         val mediaItem = MediaItem.Builder()
-            .setUri(Uri.parse(url))
-            .apply {
-                when {
-                    src.isHls || lower.contains(".m3u8") -> setMimeType(MimeTypes.APPLICATION_M3U8)
-                    src.isDash || lower.contains(".mpd") -> setMimeType(MimeTypes.APPLICATION_MPD)
-                    lower.contains(".mp4") -> setMimeType(MimeTypes.VIDEO_MP4)
-                }
-                // Listed under "الترجمة", off until the viewer picks one.
-                setSubtitleConfigurations(subtitles.map { s ->
-                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(s.url))
-                        .setMimeType(if (s.url.substringBefore('?').endsWith(".vtt", true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
-                        .setLabel(s.label)
-                        .build()
-                })
-            }
+            .setUri(Uri.parse(src.url))
+            .setMimeType(mime)
+            // Listed under "الترجمة", off until the viewer picks one.
+            .setSubtitleConfigurations(subtitles.map { Streams.subtitle(it.url, it.label) })
             .build()
 
         // This factory joins outside subtitle files to the video, and reads DASH.
         if (subtitles.isNotEmpty() || src.isDash) return DefaultMediaSourceFactory(httpFactory).createMediaSource(mediaItem)
 
-        return if (src.isHls || lower.contains(".m3u8")) {
-            HlsMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
-        } else {
-            ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
-        }
-    }
-
-    private fun guessReferer(url: String): String {
-        return when {
-            url.contains("ifilm", true) || url.contains("presstv", true) -> "https://ifilmtv.ir/"
-            else -> try { val u = Uri.parse(url); "${u.scheme}://${u.host}/" } catch (_: Exception) { "https://google.com/" }
-        }
+        return if (mime == MimeTypes.APPLICATION_M3U8) HlsMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
+        else ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
     }
 
     private fun releasePlayer() {

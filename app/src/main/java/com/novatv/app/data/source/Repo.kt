@@ -4,6 +4,7 @@ import android.util.Log
 import com.novatv.app.data.ContentType
 import com.novatv.app.data.HomeSection
 import com.novatv.app.data.MediaItem
+import com.novatv.app.data.Playlist
 import com.novatv.app.data.StreamSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -28,11 +29,18 @@ object Repo {
         get() {
             val pl = com.novatv.app.data.PlaylistRepo.active(com.novatv.app.NovaApp.instance)
                 ?: return freeProviders + Cs3Extensions.providers
+            if (pl.isStalker) return listOf(stalker(pl))
             if (!pl.isXtream) return emptyList() // M3U playlists carry live channels only
             val key = pl.server + "|" + pl.username + "|" + pl.name
             if (xtream == null || xtreamKey != key) { xtream = XtreamProvider(pl); xtreamKey = key; cachedSections = null }
             return listOf(xtream!!)
         }
+
+    @Volatile private var stalker: Pair<Playlist, StalkerProvider>? = null
+
+    /** One session for the live channels and the movies: a portal closes the older of two. */
+    @Synchronized fun stalker(pl: Playlist): StalkerProvider =
+        stalker?.takeIf { it.first == pl }?.second ?: StalkerProvider(pl).also { stalker = pl to it }
 
     /** True when "المحتوى المجاني الكامل" is the active list. */
     private val powerFree: Boolean
@@ -78,6 +86,7 @@ object Repo {
         loadLock.withLock {
             // Someone else finished loading while we waited.
             cachedSections?.let { if (it.isNotEmpty() && (!forceRefresh || it !== startedWith)) return@withLock complete(it) }
+            com.novatv.app.data.PlaylistRepo.pickServer(com.novatv.app.NovaApp.instance)
             if (powerFree) {
                 runCatching { PowerFreeProvider.items(forceRefresh) }.onSuccess { Log.i("Home", "links: ${it.size} titles") }
                     .onFailure { Log.w("Home", "links", it) } // also starts the extensions
@@ -106,6 +115,8 @@ object Repo {
     }
 
     private const val PROVIDER_TIMEOUT = 8_000L
+    /** The user's own subscription is the only source: nothing else waits for it. */
+    private const val SUBSCRIPTION_TIMEOUT = 45_000L
     private const val EXTENSIONS_WAIT = 5_000L
 
     /** [base] with the extension rows that are here by now, right after the first rows. */
@@ -118,7 +129,7 @@ object Repo {
     /** One source's rows; none when it fails or is too slow. The log says which. */
     private suspend fun load(name: String, block: suspend () -> List<HomeSection>): List<HomeSection> {
         val start = System.currentTimeMillis()
-        val result = within(PROVIDER_TIMEOUT) { runCatching { block() } }
+        val result = within(if (usingPlaylist) SUBSCRIPTION_TIMEOUT else PROVIDER_TIMEOUT) { runCatching { block() } }
         val outcome = when {
             result == null -> "too slow"
             result.isFailure -> "failed: ${result.exceptionOrNull()}"

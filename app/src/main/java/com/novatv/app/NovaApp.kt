@@ -22,6 +22,7 @@ class NovaApp : Application(), ImageLoaderFactory {
         Http.dohEnabled = AppConfig.isDohEnabled(this)
         Http.prepareExtensions(cacheDir)
         VpnManager.init(this)
+        com.novatv.app.data.Downloads.init(this)
     }
 
     /** Posters: less memory each, and kept on the device instead of being asked for again. */

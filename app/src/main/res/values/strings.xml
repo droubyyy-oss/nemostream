@@ -21,4 +21,5 @@
     <string name="type_plan_to_watch">للمشاهدة لاحقًا</string>
     <string name="type_re_watching">أعيد مشاهدته</string>
     <string name="type_none">بدون</string>
+    <string name="downloads_channel">التنزيلات</string>
 </resources>

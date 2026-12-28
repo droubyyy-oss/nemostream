@@ -68,10 +68,12 @@ object LiveTvProvider {
         // A subscription playlist is active: show only its channels (the free channels are hidden)
         val ctx = com.novatv.app.NovaApp.instance
         if (com.novatv.app.data.PlaylistRepo.active(ctx) != null) {
+            com.novatv.app.data.PlaylistRepo.pickServer(ctx)
             val pc = runCatching { com.novatv.app.data.PlaylistRepo.liveCategories(ctx) }.getOrDefault(emptyList())
-            val all = pc.flatMap { it.channels }.distinctBy { it.streamUrl }
+            val all = pc.flatMap { it.channels }.distinctBy(::keyOf)
             val result = if (all.isEmpty()) emptyList() else listOf(LiveCategory("all", "كل القنوات", all)) + pc
-            cachedCategories = result
+            if (result.isNotEmpty()) cachedCategories = result
+            android.util.Log.i("Live", "subscription: ${all.size} channels")
             return@withContext familyFiltered(result)
         }
 

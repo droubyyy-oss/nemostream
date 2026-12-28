@@ -27,7 +27,7 @@ object PlaylistUi {
     private fun activeLabel(act: Activity): String =
         PlaylistRepo.active(act)?.name ?: "المحتوى المجاني الكامل"
 
-    private fun label(p: Playlist) = "${p.name} — ${if (p.isXtream) "Xtream Codes API" else "رابط M3U"}"
+    private fun label(p: Playlist) = "${p.name} — ${p.kind}"
 
     /** Call after the active playlist changed: drop cached content. */
     private fun changed(act: Activity, onChanged: () -> Unit) {
@@ -43,7 +43,8 @@ object PlaylistUi {
             act, "إدارة وتبديل قوائم التشغيل",
             listOf(
                 "تبديل القائمة النشطة — الحالية: " + activeLabel(act),
-                "إضافة قائمة تشغيل جديدة — Xtream Codes أو رابط M3U",
+                "إضافة قائمة تشغيل جديدة — Xtream Codes أو Stalker أو رابط M3U",
+                "السيرفرات الاحتياطية — إذا وقع سيرفر اشتراكك بينتقل لغيره لحاله",
                 "حذف قائمة — إزالة قائمة محفوظة"
             ),
             R.drawable.ic_playlist
@@ -51,7 +52,8 @@ object PlaylistUi {
             when (which) {
                 0 -> switcher(act, onChanged)
                 1 -> add(act, scope, onChanged)
-                2 -> delete(act, onChanged)
+                2 -> backups(act, onChanged)
+                3 -> delete(act, onChanged)
             }
         }
     }
@@ -66,6 +68,26 @@ object PlaylistUi {
             Toast.makeText(act, "تم التبديل إلى: ${activeLabel(act)}", Toast.LENGTH_SHORT).show()
             changed(act, onChanged)
         }
+    }
+
+    /** Spare addresses of an Xtream subscription. */
+    private fun backups(act: Activity, onChanged: () -> Unit) {
+        val lists = PlaylistRepo.all(act).withIndex().filter { it.value.isXtream }
+        if (lists.isEmpty()) {
+            Toast.makeText(act, "السيرفرات الاحتياطية لاشتراكات Xtream فقط، وما عندك ولا واحد", Toast.LENGTH_LONG).show(); return
+        }
+        fun edit(idx: Int, p: Playlist) {
+            val servers = field(act, "عناوين احتياطية، افصل بينها بفاصلة").apply { setText(p.backups.joinToString(", ")) }
+            AjDialog.form(act, "السيرفرات الاحتياطية — ${p.name}", listOf(servers), "حفظ", R.drawable.ic_nav_dns) { h ->
+                val all = PlaylistRepo.parseServers(servers.text.toString())
+                PlaylistRepo.setBackups(act, idx, all)
+                Toast.makeText(act, if (all.isEmpty()) "ما في سيرفرات احتياطية" else "تم الحفظ (${all.size})", Toast.LENGTH_SHORT).show()
+                h.dismiss()
+                changed(act, onChanged)
+            }
+        }
+        if (lists.size == 1) { edit(lists[0].index, lists[0].value); return }
+        AjDialog.menu(act, "لأي اشتراك؟", lists.map { it.value.name }, R.drawable.ic_playlist) { edit(lists[it].index, lists[it].value) }
     }
 
     private fun delete(act: Activity, onChanged: () -> Unit) {
@@ -86,6 +108,7 @@ object PlaylistUi {
             act, "إضافة قائمة تشغيل جديدة",
             listOf(
                 "Xtream Codes API — اسم المستخدم وكلمة المرور وعنوان الخادم",
+                "Stalker / MAG — عنوان البورتال وعنوان MAC",
                 "رابط M3U — رابط قائمة القنوات",
                 "كود التفعيل السريع — قريباً"
             ),
@@ -93,7 +116,8 @@ object PlaylistUi {
         ) { which ->
             when (which) {
                 0 -> addXtream(act, scope, onChanged)
-                1 -> addM3u(act, scope, onChanged)
+                1 -> addStalker(act, scope, onChanged)
+                2 -> addM3u(act, scope, onChanged)
                 else -> Toast.makeText(act, "كود التفعيل السريع: قريباً", Toast.LENGTH_SHORT).show()
             }
         }
@@ -121,7 +145,8 @@ object PlaylistUi {
         val server = field(act, "عنوان الخادم (مثال: http://example.com:8080)")
         val user = field(act, "اسم المستخدم")
         val pass = field(act, "كلمة المرور", password = true)
-        AjDialog.form(act, "Xtream Codes API", listOf(name, server, user, pass), "تسجيل الدخول", R.drawable.ic_playlist) { h ->
+        val spare = field(act, "سيرفرات احتياطية (اختياري)، افصل بينها بفاصلة")
+        AjDialog.form(act, "Xtream Codes API", listOf(name, server, user, pass, spare), "تسجيل الدخول", R.drawable.ic_playlist) { h ->
             if (server.text.isBlank() || user.text.isBlank() || pass.text.isBlank()) {
                 Toast.makeText(act, "عبّي الخادم واسم المستخدم وكلمة المرور", Toast.LENGTH_SHORT).show()
                 return@form
@@ -129,7 +154,30 @@ object PlaylistUi {
             h.primary.isEnabled = false
             h.primary.text = "جاري التحقق..."
             scope.launch {
-                PlaylistRepo.loginXtream(name.text.toString(), server.text.toString(), user.text.toString(), pass.text.toString())
+                PlaylistRepo.loginXtream(name.text.toString(), server.text.toString(), user.text.toString(), pass.text.toString(),
+                    PlaylistRepo.parseServers(spare.text.toString()))
+                    .onSuccess { saved(act, it, onChanged); h.dismiss() }
+                    .onFailure {
+                        h.primary.isEnabled = true; h.primary.text = "تسجيل الدخول"
+                        Toast.makeText(act, "فشل: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+    }
+
+    private fun addStalker(act: Activity, scope: LifecycleCoroutineScope, onChanged: () -> Unit) {
+        val name = field(act, "اسم القائمة")
+        val portal = field(act, "عنوان البورتال (مثال: http://example.com:80/c/)")
+        val mac = field(act, "عنوان MAC المسجّل باشتراكك (00:1A:79:..)")
+        AjDialog.form(act, "Stalker / MAG", listOf(name, portal, mac), "تسجيل الدخول", R.drawable.ic_playlist) { h ->
+            if (portal.text.isBlank() || mac.text.isBlank()) {
+                Toast.makeText(act, "عبّي عنوان البورتال وعنوان MAC", Toast.LENGTH_SHORT).show()
+                return@form
+            }
+            h.primary.isEnabled = false
+            h.primary.text = "جاري التحقق..."
+            scope.launch {
+                PlaylistRepo.loginStalker(name.text.toString(), portal.text.toString(), mac.text.toString())
                     .onSuccess { saved(act, it, onChanged); h.dismiss() }
                     .onFailure {
                         h.primary.isEnabled = true; h.primary.text = "تسجيل الدخول"
@@ -182,7 +230,7 @@ object PlaylistUi {
 
     private fun saved(act: Activity, p: Playlist, onChanged: () -> Unit) {
         PlaylistRepo.save(act, p)
-        val what = if (p.isXtream) "البث المباشر والأفلام والمسلسلات" else "البث المباشر"
+        val what = if (p.isXtream || p.isStalker) "البث المباشر والأفلام والمسلسلات" else "البث المباشر"
         Toast.makeText(act, "تمت إضافة \"${p.name}\" وتفعيلها — $what من اشتراكك", Toast.LENGTH_LONG).show()
         changed(act, onChanged)
     }
@@ -196,11 +244,14 @@ object PlaylistUi {
             return
         }
         if (p == null) return
-        val expiry = if (p.expiry > 0) SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date(p.expiry * 1000)) else "Unlimited"
+        val expiry = if (p.expiry > 0) SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date(p.expiry * 1000))
+            else if (p.isStalker) p.password.ifBlank { "غير معروف" } else "Unlimited"
         val msg = buildString {
             append("اسم القائمة: ${p.name}\n")
-            append("نوع الاشتراك: ${if (p.isXtream) "Xtream Codes API" else "رابط M3U"}\n")
+            append("نوع الاشتراك: ${p.kind}\n")
             if (p.isXtream) append("اسم المستخدم: ${p.username}\n")
+            if (p.isStalker) append("عنوان MAC: ${p.username}\n")
+            if (p.isXtream) append("السيرفرات الاحتياطية: ${p.backups.size}\n")
             append("عنوان الخادم (DNS): •••••••••••• (محمي)\n")
             append("تاريخ الانتهاء: $expiry\n")
             append("حالة الاتصال: ${if (p.status.equals("Active", true)) "نشط ومتصل" else p.status}")

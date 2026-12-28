@@ -12,6 +12,7 @@ import com.novatv.app.data.MediaItem
 import com.novatv.app.data.StreamSource
 import com.novatv.app.data.source.Repo
 import com.novatv.app.databinding.ActivityMovieDetailBinding
+import com.novatv.app.data.Downloads
 import com.novatv.app.data.EpisodeItem
 import com.novatv.app.data.PlayQueue
 import com.novatv.app.ui.adapters.EpisodeAdapter
@@ -50,7 +51,8 @@ class DetailsActivity : AppCompatActivity() {
         binding.btnBackDetail.setOnClickListener { finish() }
         binding.btnPlay.setOnClickListener { playWithResume(item ?: m) }
         binding.btnTrailer.visibility = View.GONE
-        binding.btnDownloadMovie.visibility = View.GONE
+        binding.btnDownloadMovie.visibility = if (m.type == com.novatv.app.data.ContentType.LIVE) View.GONE else View.VISIBLE
+        binding.btnDownloadMovie.setOnClickListener { downloadAsked(item ?: m) }
         updateFavIcon(com.novatv.app.data.FavoritesManager.isFavorite(this, m))
         binding.btnMovieFavorite.setOnClickListener {
             val current = item ?: m
@@ -231,6 +233,53 @@ class DetailsActivity : AppCompatActivity() {
         } else playFromEpisode(ep)
     }
 
+    // ---------------------------------------------------------------- downloads
+
+    /** Without it downloads still run, only without a notification. */
+    private val allowNotifications = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+
+    private fun beforeDownload() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            allowNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        Toast.makeText(this, if (Downloads.waitsForWifi()) "أضيف للتنزيلات، وبيبدأ لما تتصل بالواي فاي"
+            else "جاري تجهيز التنزيل، تابعه من: الإعدادات ← التنزيلات", Toast.LENGTH_LONG).show()
+    }
+
+    private fun downloadAsked(m: MediaItem) {
+        if (m.episodes.isNotEmpty()) { downloadEpisodes(m); return }
+        if (m.type == com.novatv.app.data.ContentType.SERIES) {
+            Toast.makeText(this, "الحلقات لسا ما وصلت من المصدر", Toast.LENGTH_SHORT).show(); return
+        }
+        lifecycleScope.launch {
+            val old = Downloads.find(m)
+            if (old != null && old.state != androidx.media3.exoplayer.offline.Download.STATE_FAILED) {
+                startActivity(Intent(this@DetailsActivity, DownloadsActivity::class.java)); return@launch
+            }
+            binding.progressMovieDetail.visibility = View.VISIBLE
+            val links = runCatching { Repo.loadStreamLinks(m) }.getOrDefault(emptyList()).filter { it.url.isNotBlank() }
+            binding.progressMovieDetail.visibility = View.GONE
+            when {
+                links.isEmpty() -> Toast.makeText(this@DetailsActivity, Repo.whyNoLinks(m), Toast.LENGTH_LONG).show()
+                links.size == 1 -> { beforeDownload(); Downloads.add(m, listOf(m), false, links) }
+                else -> AjDialog.menu(this@DetailsActivity, "اختر الجودة أو السيرفر", links.mapIndexed { i, s -> "${i + 1}. ${s.label}" }, R.drawable.ic_download_cloud) { i ->
+                    beforeDownload()
+                    // The chosen one first; the others only if it does not answer.
+                    Downloads.add(m, listOf(m), false, listOf(links[i]) + links.filterIndexed { n, _ -> n != i })
+                }
+            }
+        }
+    }
+
+    private fun downloadEpisodes(m: MediaItem) {
+        val eps = sortedEpisodes(m).filter { it.seasonNumber == selectedSeason }
+        AjDialog.menu(this, "تحميل من الجزء $selectedSeason", listOf("كل حلقات الجزء (${eps.size})") + eps.map { it.title }, R.drawable.ic_download_cloud) { i ->
+            val chosen = if (i == 0) eps else listOf(eps[i - 1])
+            beforeDownload()
+            Downloads.add(m, episodesAsItems(m, chosen), true)
+        }
+    }
+
     private var startAt = 0L
 
     private fun resolveAndPlay(m: MediaItem, from: Long = 0L) {
@@ -238,7 +287,7 @@ class DetailsActivity : AppCompatActivity() {
         if (m.episodes.isNotEmpty()) { playWithResume(m); return }
         PlayQueue.clear()
         val existing = m.streamUrl
-        if (existing.isNotBlank() && (existing.contains(".m3u8") || existing.contains(".mp4") || existing.contains(".mpd"))) {
+        if (existing.isNotBlank() && !m.pageUrl.startsWith("xtream:") && (existing.contains(".m3u8") || existing.contains(".mp4") || existing.contains(".mpd"))) {
             openPlayer(m.title, existing, m.streams); return
         }
         if (m.type.name == "LIVE" && existing.isNotBlank()) { openPlayer(m.title, existing, m.streams); return }

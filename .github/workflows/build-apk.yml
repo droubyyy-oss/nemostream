@@ -7,11 +7,14 @@ on:
         required: false
         default: ''
       version_code:
-        description: 'Version code (integer, must increase each release e.g. 3)'
+        description: 'Version code (leave empty: 100 for all, so users can go back to older versions)'
         required: false
         default: ''
   push:
-    branches: [ main, master ]
+    # check/...: builds and tests, publishes nothing
+    branches: [ main, master, 'check/**' ]
+    # The owner's messages to the users are not a new version.
+    paths-ignore: [ 'remote/**', '**.md' ]
 
 jobs:
   build:
@@ -42,10 +45,12 @@ jobs:
       - name: Resolve version
         id: ver
         run: |
-          # Continues after 3.9 (code 30), so new builds install over the older app.
+          # The same code for every version: Android refuses a lower one, so with equal codes
+          # the user can move between versions (Settings > all versions) and keep the data.
+          # The number in the name is what grows. Never raise this without a reason.
           VC="${{ github.event.inputs.version_code }}"
           VN="${{ github.event.inputs.version_name }}"
-          if [ -z "$VC" ]; then VC=$(( ${{ github.run_number }} + 29 )); fi
+          if [ -z "$VC" ]; then VC=100; fi
           if [ -z "$VN" ]; then
             N=$(( ${{ github.run_number }} + 29 ))
             MAJOR=$(( (N-1) / 10 + 1 ))
@@ -108,10 +113,50 @@ jobs:
           git commit -q -m "Screenshots of $GITHUB_SHA"
           git push --force "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git" screenshots
 
+  # The features that need a server: downloads, sound, spare servers, Stalker, versions.
+  features:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Prepare the machine
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          which ffmpeg || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: bash .github/scripts/features.sh
+      - name: Publish screenshots
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd shots
+          git init -q -b screenshots-features
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -q -m "Screenshots of $GITHUB_SHA"
+          git push --force "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git" screenshots-features
+
   # GitHub always zips what is under Actions. A release gives the .apk itself, at an address that never changes:
   # https://github.com/<owner>/<repo>/releases/latest/download/ALJOUD-Plus.apk
   release:
-    needs: [build, try]
+    needs: [build, try, features]
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: write

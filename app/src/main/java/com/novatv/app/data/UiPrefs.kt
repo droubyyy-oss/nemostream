@@ -70,13 +70,12 @@ object UiPrefs {
         "نمط الرسيفر الذكي — ملء الشاشة، والقائمة بزر OK والأزرار الملوّنة"
     )
 
-    /** Network for downloads: 0 = all, 1 = Wi-Fi only, 2 = mobile data only */
-    fun downloadNet(ctx: Context) = p(ctx).getInt("dlnet", 0)
+    /** Network for downloads: 0 = all, 1 = Wi-Fi only */
+    fun downloadNet(ctx: Context) = p(ctx).getInt("dlnet", 0).coerceIn(0, 1)
     fun setDownloadNet(ctx: Context, v: Int) = p(ctx).edit().putInt("dlnet", v).apply()
     val downloadNetLabels = listOf(
         "الكل — واي فاي وبيانات الهاتف",
-        "واي فاي فقط — لا يستهلك من باقة بيانات الهاتف",
-        "بيانات الهاتف فقط"
+        "واي فاي فقط — لا يستهلك من باقة بيانات الهاتف"
     )
 
     /** Family mode: hide adult (+18) titles and channels */

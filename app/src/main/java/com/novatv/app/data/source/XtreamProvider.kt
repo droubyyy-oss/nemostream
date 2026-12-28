@@ -153,8 +153,12 @@ class XtreamProvider(private val pl: Playlist) : ContentProvider {
             ?: o.optString("backdrop_path").takeIf { it.startsWith("http") }
 
     override suspend fun loadStreamLinks(item: MediaItem): List<StreamSource> = when {
-        item.streamUrl.isNotBlank() -> listOf(StreamSource(item.streamUrl, pl.name))
-        item.pageUrl.startsWith("http") -> listOf(StreamSource(item.pageUrl, pl.name)) // an episode
+        item.streamUrl.isNotBlank() -> links(item.streamUrl)
+        item.pageUrl.startsWith("http") -> links(item.pageUrl) // an episode
         else -> emptyList()
     }
+
+    /** The spare servers have the same file: the player goes on to them by itself. */
+    private fun links(url: String) = PlaylistRepo.mirrors(com.novatv.app.NovaApp.instance, url)
+        .mapIndexed { i, u -> StreamSource(u, if (i == 0) pl.name else "احتياطي $i") }
 }
