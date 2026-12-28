@@ -88,7 +88,7 @@ open LiveTvActivity 8; said ' Live *: subscription: 2 channels' "The portal's ch
 tap "Portal Channel 2" && sleep 6; shot 38-stalker-live
 grep -q 'action=create_link.*ch%2F2_' shots/server.txt || fail "The portal was not asked for the channel's address"
 said ' Audio *: decoder ffmpeg' "The portal's channel does not play"
-open SeriesActivity 6; tap "Portal Show" && sleep 4 && shot 39-stalker-series && tap "الحلقة 2" && sleep 6; shot 40-stalker-episode
+open SeriesActivity 6; tap "Portal Show" && sleep 4 && shot 39-stalker-series && adb shell input swipe 1200 900 1200 300 400 && sleep 1 && tap "الحلقة 2" && sleep 6; shot 40-stalker-episode
 grep -q 'action=create_link.*series=2' shots/server.txt || fail "The portal was not asked for the episode"
 
 echo "== versions"

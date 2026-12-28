@@ -26,7 +26,7 @@ def xtream(q):
         "get_vod_info": {"info": {"plot": "A test"}},
         "get_series_categories": [{"category_id": "1", "category_name": "Shows"}],
         "get_series": [{"series_id": 3, "name": "Test Series", "category_id": "1", "cover": ""}],
-        "get_series_info": {"info": {}, "episodes": {"1": [{"id": "1", "episode_num": n, "season": 1, "container_extension": "mkv"} for n in (1, 2)]}},
+        "get_series_info": {"info": {}, "episodes": {"1": [{"id": str(n), "episode_num": n, "season": 1, "container_extension": "mkv"} for n in (1, 2)]}},
     }.get(q.get("action"), [])
 
 

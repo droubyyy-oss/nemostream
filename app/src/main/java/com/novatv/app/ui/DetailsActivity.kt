@@ -261,7 +261,8 @@ class DetailsActivity : AppCompatActivity() {
             binding.progressMovieDetail.visibility = View.GONE
             when {
                 links.isEmpty() -> Toast.makeText(this@DetailsActivity, Repo.whyNoLinks(m), Toast.LENGTH_LONG).show()
-                links.size == 1 -> { beforeDownload(); Downloads.add(m, listOf(m), false, links) }
+                // The other links of a subscription are its spare servers with the same file: nothing to choose.
+                links.size == 1 || m.pageUrl.startsWith("xtream:") -> { beforeDownload(); Downloads.add(m, listOf(m), false, links) }
                 else -> AjDialog.menu(this@DetailsActivity, "اختر الجودة أو السيرفر", links.mapIndexed { i, s -> "${i + 1}. ${s.label}" }, R.drawable.ic_download_cloud) { i ->
                     beforeDownload()
                     // The chosen one first; the others only if it does not answer.
