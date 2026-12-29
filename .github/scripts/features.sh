@@ -93,7 +93,7 @@ said ' Audio *: decoder ffmpeg' "The portal's channel does not play"
 open SeriesActivity 6; tap "Portal Show" && sleep 4 && shot 39-stalker-series && for _ in 1 2 3; do adb shell input swipe 2000 780 2000 200 500; sleep 1; done; shot 39b-episodes; dump; cp shots/ui.xml shots/39b.xml; tap "الحلقة 2" && sleep 6; shot 40-stalker-episode
 grep -q 'action=create_link.*series=2' shots/server.txt || fail "The portal was not asked for the episode"
 
-echo "== versions"
+echo "== versions: once two with code 100 are published this also installs one over the other"
 adb shell am force-stop $PKG; adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
 open VersionsActivity 10; shot 41-versions; said ' Update *: [1-9][0-9]* versions' "The versions were not read"
 MINE=$(adb shell dumpsys package $PKG | grep -m1 -oE 'versionName=[0-9.]+' | cut -d= -f2)
