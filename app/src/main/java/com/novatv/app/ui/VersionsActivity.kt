@@ -53,7 +53,7 @@ class VersionsActivity : AppCompatActivity() {
                 adapter.submit(releases.mapIndexed { i, r ->
                     SettingRow(
                         r.version, "الإصدار ${r.version}" + if (i == 0) " (الأحدث)" else "",
-                        "${r.date} • ${AppInstaller.size(r.size)}" + if (r.needsUninstall) "\nبتحتاج حذف النسخة الحالية أول" else "",
+                        listOf(r.date, if (r.size > 0) AppInstaller.size(r.size) else "").filter { it.isNotEmpty() }.joinToString(" • ") + if (r.needsUninstall) "\nبتحتاج حذف النسخة الحالية أول" else "",
                         R.drawable.ic_download_cloud, if (r.isInstalled) "المثبّتة" else "تثبيت", r.isInstalled || i == 0, clickable = !r.isInstalled
                     )
                 })

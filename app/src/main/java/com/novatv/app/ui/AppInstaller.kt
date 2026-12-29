@@ -47,7 +47,7 @@ class AppInstaller(private val act: AppCompatActivity) {
             "أندرويد ما بيسمح تثبيت v${r.version} فوق النسخة الحالية، فلازم تنحذف الحالية أول.\n\n" +
                 "بنزّل الملف على مجلد التنزيلات (Downloads)، وبعد الحذف افتحه من هناك وثبّته.\n\n" +
                 "انتبه: بتنمسح القوائم والمفضلة والإعدادات والأفلام المنزّلة."
-        else "النسخة v${r.version} • ${size(r.size)}\nبتتثبّت فوق الحالية، وقوائمك وإعداداتك بتضل."
+        else "النسخة v${r.version}${if (r.size > 0) " • " + size(r.size) else ""}\nبتتثبّت فوق الحالية، وقوائمك وإعداداتك بتضل."
         AjDialog.confirm(act, if (r.isNewer) "تحديث التطبيق" else "تثبيت نسخة أقدم", text, "تنزيل وتثبيت", { download(r) }, R.drawable.ic_download_cloud)
     }
 

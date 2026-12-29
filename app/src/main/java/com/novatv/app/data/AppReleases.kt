@@ -1,8 +1,10 @@
 package com.novatv.app.data
 
 import android.content.Context
+import android.util.Log
 import com.novatv.app.BuildConfig
 import com.novatv.app.data.source.Http
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,6 +17,7 @@ import java.security.MessageDigest
 /** The versions published on the app's GitHub Releases page. */
 object AppReleases {
     private const val API = "https://api.github.com/repos/droubyyy-oss/nemostream/releases?per_page=100"
+    private const val PAGE = "https://github.com/droubyyy-oss/nemostream/releases"
 
     /** From here on every build has the same version code, so Android installs any of them over any other. */
     private const val FIRST_SWITCHABLE = "5.4"
@@ -23,6 +26,7 @@ object AppReleases {
         val version: String,
         val date: String,
         val url: String,
+        /** 0 when not known */
         val size: Long,
         val sha256: String
     ) {
@@ -45,11 +49,37 @@ object AppReleases {
 
     /** Newest first. Fails with a message for the user. */
     suspend fun list(): List<Release> = withContext(Dispatchers.IO) {
+        // GitHub's API answers 60 times an hour for one address, and with a VPN many people share one. Its feed has no such limit.
+        val found = try { fromApi() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            Log.i("Update", "API: ${e.message}, reading the feed")
+            fromFeed()
+        }
+        found.sortedWith { a, b -> compare(b.version, a.version) }
+    }
+
+    /** The feed has versions and dates only, ten at a time. */
+    private fun fromFeed(): List<Release> {
+        val out = mutableListOf<Release>()
+        var after = ""
+        repeat(20) {
+            val res = Http.getResponse("$PAGE.atom$after")
+            if (!res.isSuccessful) error("تعذر قراءة النسخ (رمز ${res.code})")
+            val tags = Regex("<entry>.*?</entry>", RegexOption.DOT_MATCHES_ALL).findAll(res.text).mapNotNull { e ->
+                val tag = Regex("/releases/tag/([^\"]+)\"").find(e.value)?.groupValues?.get(1) ?: return@mapNotNull null
+                tag to Regex("<updated>(.{10})").find(e.value)?.groupValues?.get(1).orEmpty()
+            }.toList()
+            if (tags.isEmpty()) return out
+            tags.forEach { (tag, date) -> out.add(Release(tag.removePrefix("v"), date, "$PAGE/download/$tag/ALJOUD-Plus.apk", 0, "")) }
+            after = "?after=${tags.last().first}"
+        }
+        return out
+    }
+
+    private fun fromApi(): List<Release> {
         val res = Http.getResponse(API, headers = mapOf("Accept" to "application/vnd.github+json"))
-        if (res.code == 403 || res.code == 429) error("GitHub مشغول الآن، جرّب بعد شوي")
-        if (!res.isSuccessful) error("تعذر قراءة النسخ (رمز ${res.code})")
+        if (!res.isSuccessful) error("HTTP ${res.code}")
         val arr = JSONArray(res.text)
-        (0 until arr.length()).mapNotNull { i ->
+        return (0 until arr.length()).mapNotNull { i ->
             val r = arr.getJSONObject(i)
             if (r.optBoolean("draft")) return@mapNotNull null
             val assets = r.optJSONArray("assets") ?: return@mapNotNull null
@@ -60,7 +90,7 @@ object AppReleases {
                 apk.optString("browser_download_url"), apk.optLong("size"),
                 apk.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:").orEmpty()
             )
-        }.sortedWith { a, b -> compare(b.version, a.version) }
+        }
     }
 
     /** Downloads the APK and checks it is complete and unchanged. */
@@ -68,9 +98,11 @@ object AppReleases {
         val dir = File(ctx.cacheDir, "apk").apply { mkdirs() }
         val out = File(dir, "ALJOUD-Plus-v${r.version}.apk")
         dir.listFiles()?.filter { it != out }?.forEach { it.delete() }
+        var size = r.size
         if (out.exists() && out.length() == r.size && r.sha256.isNotEmpty() && sha256(out) == r.sha256) return@withContext out
         Http.client.newCall(Request.Builder().url(r.url).build()).execute().use { resp ->
             if (!resp.isSuccessful) error("تعذر التنزيل (رمز ${resp.code})")
+            if (size <= 0) size = resp.body?.contentLength() ?: 0
             val input = resp.body?.byteStream() ?: error("الملف فارغ")
             out.outputStream().use { o ->
                 val buf = ByteArray(64 * 1024)
@@ -82,12 +114,12 @@ object AppReleases {
                     if (n < 0) break
                     o.write(buf, 0, n)
                     done += n
-                    val pct = if (r.size > 0) (done * 100 / r.size).toInt() else 0
+                    val pct = if (size > 0) (done * 100 / size).toInt() else 0
                     if (pct != shown) { shown = pct; withContext(Dispatchers.Main) { onProgress(pct) } }
                 }
             }
         }
-        if (r.size > 0 && out.length() != r.size || r.sha256.isNotEmpty() && sha256(out) != r.sha256) {
+        if (size > 0 && out.length() != size || r.sha256.isNotEmpty() && sha256(out) != r.sha256) {
             out.delete()
             error("الملف نزل ناقص، جرّب مرة ثانية")
         }

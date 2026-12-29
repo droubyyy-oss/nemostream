@@ -5,7 +5,7 @@ PKG=com.droubyyy.aljoudplus
 D=/data/data/$PKG/shared_prefs
 mkdir -p shots work
 OK=1
-fail() { echo "::error::$1"; OK=0; shot "failed-$(date +%s)"; }
+fail() { echo "::error::$1"; OK=0; T=$(date +%s); shot "failed-$T"; cp shots/ui.xml "shots/failed-$T.xml" 2>/dev/null; }
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml shots/ui.xml >/dev/null; }
 # tap TEXT [exact|id]: waits up to 20 seconds for it
@@ -88,12 +88,12 @@ open LiveTvActivity 8; said ' Live *: subscription: 2 channels' "The portal's ch
 tap "Portal Channel 2" && sleep 6; shot 38-stalker-live
 grep -q 'action=create_link.*ch%2F2_' shots/server.txt || fail "The portal was not asked for the channel's address"
 said ' Audio *: decoder ffmpeg' "The portal's channel does not play"
-open SeriesActivity 6; tap "Portal Show" && sleep 4 && shot 39-stalker-series && adb shell input swipe 1200 900 1200 300 400 && sleep 1 && tap "الحلقة 2" && sleep 6; shot 40-stalker-episode
+open SeriesActivity 6; tap "Portal Show" && sleep 4 && shot 39-stalker-series && for _ in 1 2 3; do adb shell input swipe 2000 780 2000 200 500; sleep 1; done; shot 39b-episodes; dump; cp shots/ui.xml shots/39b.xml; tap "الحلقة 2" && sleep 6; shot 40-stalker-episode
 grep -q 'action=create_link.*series=2' shots/server.txt || fail "The portal was not asked for the episode"
 
 echo "== versions"
 adb shell am force-stop $PKG; adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow
-open VersionsActivity 8; shot 41-versions; said ' Update *: [1-9][0-9]* versions' "The versions were not read"
+open VersionsActivity 10; shot 41-versions; said ' Update *: [1-9][0-9]* versions' "The versions were not read"
 MINE=$(adb shell dumpsys package $PKG | grep -m1 -oE 'versionName=[0-9.]+' | cut -d= -f2)
 OTHER=$(adb logcat -d | grep -oE ' versions: .*' | tail -1 | sed 's/ versions: //; s/, /\n/g' | grep -vx "$MINE" | head -1)
 echo "installed $MINE, trying $OTHER"
