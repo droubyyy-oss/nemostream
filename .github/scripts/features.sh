@@ -47,6 +47,8 @@ ffmpeg -v error -y -f lavfi -i testsrc=s=640x360:r=25 -f lavfi -i sine=f=440 -t 
 echo '{"maintenance":{"on":true,"message":"back soon"},"notice":{"id":5,"title":"T","message":"hello users","button":"","url":""},"whatsapp":"+970 1"}' > work/app.json
 serve
 adb shell settings put global hide_error_dialogs 1
+# Android's own "Viewing full screen" message covers the player and takes the touches.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -r -g dist/*.apk || exit 1
 adb root; sleep 5; adb wait-for-device; adb logcat -G 8M; adb logcat -c
 open SplashActivity 12; adb shell am force-stop $PKG
@@ -78,9 +80,9 @@ echo "== sliding for the volume"
 vol() { adb shell cmd media_session volume --stream 3 --get | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+'; }
 adb shell cmd media_session volume --stream 3 --set 5 >/dev/null; A=$(vol)
 W=$(adb exec-out screencap -p | python3 -c "import sys,struct;d=sys.stdin.buffer.read(24);print(*struct.unpack('>II',d[16:24]))"); set -- $W
-adb shell input swipe $(($1*3/4)) $(($2*7/10)) $(($1*3/4)) $(($2*4/10)) 400; shot 36-volume; B=$(vol); echo "volume $A -> $B"
+adb shell input swipe $(($1*3/4)) $(($2*7/10)) $(($1*3/4)) $(($2*4/10)) 2500 & sleep 1.8; shot 36-volume; wait $!; B=$(vol); echo "volume $A -> $B"
 [ "${B:-0}" -gt "${A:-0}" ] || fail "Sliding did not change the volume"
-adb shell input swipe $(($1/4)) $(($2*4/10)) $(($1/4)) $(($2*7/10)) 400; shot 37-brightness
+adb shell input swipe $(($1/4)) $(($2*4/10)) $(($1/4)) $(($2*7/10)) 2500 & sleep 1.8; shot 37-brightness; wait $!
 
 echo "== Stalker"
 adb shell am force-stop $PKG; serve; playlists 1; adb logcat -c
